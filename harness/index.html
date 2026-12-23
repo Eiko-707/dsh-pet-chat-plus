@@ -33,6 +33,27 @@
     setInteractive: function () {},
   };
 
+  /* 假抓屏：每次换一种颜色，用来触发“画面变了” */
+  (function fakeScreen() {
+    var colors = ['#102040', '#f0d040', '#208040', '#d02040'];
+    var n = 0;
+    function png(color) {
+      var c = document.createElement('canvas');
+      c.width = 16;
+      c.height = 9;
+      var g = c.getContext('2d');
+      g.fillStyle = color;
+      g.fillRect(0, 0, 16, 9);
+      return c.toDataURL('image/png').split(',')[1];
+    }
+    window.petBridge.captureScreen = function () {
+      var color = colors[n % colors.length];
+      n += 1;
+      window.__captures = n;
+      return Promise.resolve({ mediaType: 'image/png', data: png(color), width: 16, height: 9, bytes: 128 });
+    };
+  })();
+
   (function fakeAudio() {
     var procs = [];
     Object.defineProperty(navigator, 'mediaDevices', {
@@ -266,17 +287,65 @@
     });
   }, 6900);
 
-  /* 7) 关闭 */
+  /* 7) 看一眼屏幕（抓屏 → 自动提问 → 发出去） */
+  setTimeout(function () {
+    step('look', function () {
+      window.__rowsBeforeLook = check().rows;
+      q('.dsh-maid-iconbtn[title^="让她看一眼"]').click();
+    });
+  }, 7500);
+  setTimeout(function () {
+    step('afterLook', function () {
+      window.__report.afterLook = check();
+      window.__report.lookSent = window.__report.afterLook.rows > window.__rowsBeforeLook;
+      window.__report.captures = window.__captures;
+    });
+  }, 8600);
+
+  /* 8) 盯屏：第一次抓屏只记基线，画面变化后主动开口 */
+  setTimeout(function () {
+    step('watch-on', function () {
+      window.__rowsBeforeWatch = check().rows;
+      q('.dsh-maid-watch').click();
+      window.__report.watchOn = q('.dsh-maid-watch').getAttribute('data-on');
+    });
+  }, 9200);
+
+  /* 8b) 放大看：裁中间一块再发 */
+  setTimeout(function () {
+    step('zoom', function () {
+      var chips = root().querySelectorAll('.dsh-maid-watch');
+      window.__rowsBeforeZoom = check().rows;
+      if (chips[1]) chips[1].click();
+    });
+  }, 13000);
+  setTimeout(function () {
+    step('afterZoom', function () {
+      window.__report.afterZoom = check();
+      window.__report.zoomSent = window.__report.afterZoom.rows > window.__rowsBeforeZoom;
+    });
+  }, 14000);
+  setTimeout(function () {
+    step('watch-sent', function () {
+      window.__report.afterWatch = check();
+      window.__report.watchSpoke = window.__report.afterWatch.rows > window.__rowsBeforeWatch;
+      window.__report.watchHint = (q('.dsh-maid-hint') || {}).textContent;
+      window.__report.captures = window.__captures;
+    });
+  }, 20000);
+
+  /* 9) 关闭 */
   setTimeout(function () {
     step('close', function () {
       if (!window.__mount) return;
       window.__mount.flash('测试提示');
       window.__report.flashText = (document.querySelector('.dsh-maid-err') || {}).textContent;
+      window.__report.watchOffAfterClose = q('.dsh-maid-watch') ? null : 'gone';
       window.__mount.close();
       window.__report.closedCallback = !!window.__closed;
       window.__report.rootGone = !root();
     });
-  }, 7200);
+  }, 20600);
 </script>
 </body>
 </html>

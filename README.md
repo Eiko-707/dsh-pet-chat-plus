@@ -30,6 +30,7 @@
 | 亲密度 | — | **Lv.1–10**，每聊 5 句升一级，本地累计 |
 | 快捷词 | — | 输入 **`/`** 挑一句就发（摸头、投喂、晚安…） |
 | 导出 | — | 一键把整段对话**复制成 Markdown** |
+| 看屏幕 | 只能整屏发一张，小字看不清 | **`👁` 看一眼** / **`放大`** 只发中间一块 / **`盯屏`** 自动发现屏幕变化并开口 |
 | 可测试 | — | 自带**离线 harness**（假麦克风、假接口、全流程断言） |
 
 其他两套主题：
@@ -90,6 +91,9 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 | `💾` | 导出 Markdown 到剪贴板 |
 | `🔊` | 朗读她的回复（开/关） |
 | `🧹` | 清空对话（3 秒内点第二下确认） |
+| `👁` | 让她看一眼你的屏幕（抓一帧、附上去、直接问） |
+| `放大` | 同上，但只发屏幕**中间一块**（放大 55%，小字能看清） |
+| `盯屏` | 每 6 秒比对一次画面，**变了就主动开口**问她看到了什么（最多 20 次） |
 
 ---
 
@@ -116,6 +120,8 @@ PetShared.mountChatDialog = mountChatPanel;
 
 - `GET/POST/DELETE <prefix>/chat` —— 读历史、发消息、清空
 - `POST <prefix>/voice/hear` —— 语音识别
+- `petBridge.captureScreen()` —— 由 dsh-pet 的 `main/ipc.js` 抓一帧屏幕（物理像素、JPEG），
+  随后**和普通上传图片走同一条附件通道**，不引入新接口、不落盘
 
 所以**不需要另配 API Key**，模型跟随 DSH 当前的默认模型（和宠物碎碎念用的是同一个）。
 
@@ -145,14 +151,18 @@ Copy-Item "$env:DSH_HOME\profiles\desktop\node_modules\dsh-pet\runtime\electron-
 Copy-Item .\chat-panel.js .\harness\
 ```
 
-`harness/` 里用假的 `getUserMedia` / `AudioContext` / `fetch`，把整个交互跑一遍并输出断言 JSON：
-加载历史、发消息、按住说话→识别落字、换主题、导出、`/` 快捷词、失败后重试、关闭清理。
+`harness/` 里用假的 `getUserMedia` / `AudioContext` / `fetch` / `petBridge.captureScreen`，
+把整个交互跑一遍并输出断言 JSON：
+加载历史、发消息、按住说话→识别落字、换主题、导出、`/` 快捷词、失败后重试、
+看一眼屏幕、放大中间一块、盯屏自动开口、关闭清理。
 
 当前结果（节选）：
 
 ```json
 { "hearWorked": true, "themeAfter1": "night", "themeAfter2": "sakura",
-  "slashCount": 9, "quickSent": true, "rowsGrew": true, "rootGone": true }
+  "slashCount": 9, "quickSent": true, "rowsGrew": true,
+  "lookSent": true, "zoomSent": true, "watchSpoke": true,
+  "watchHint": "盯屏中 · 已提醒 1 次", "rootGone": true }
 ```
 
 ---
@@ -163,10 +173,16 @@ Copy-Item .\chat-panel.js .\harness\
 - 语音只做「输入」；朗读走 `🔊` + dsh-pet 的语音合成，两者是不同通道。
 - 主题、亲密度、历史都存在本地，换机器不跟随。
 - 情绪判定是本地关键词，不额外调模型——所以它会偶尔判错，但**零延迟零费用**。
+- **看屏幕不等于会动手**：她只能「看到」画面并把内容讲给你听，没有点鼠标/敲键盘/跑命令的权限。
+  要她真的「办事」（改文件、点按钮），得接入 DSH 的 Agent / 工具通道，那是另一件事。
+- 盯屏是**整屏指纹比对**（缩到 64×36 灰度算平均差），对那种缓慢渐变的动画不敏感；
+  每 6 秒一次、最多 20 次，是为省 token 定的。
 
 ## Roadmap
 
 - [ ] 全局热键 `Ctrl+Shift+L`
+- [ ] 框选一块再让她看（现在只能取屏幕正中间）
+- [ ] 接 DSH Agent，让她真的能动手（不止看图）
 - [ ] 多宠物切换
 - [ ] 导出成 `.md` 文件而不是只进剪贴板
 - [ ] 英 / 日文本地化

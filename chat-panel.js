@@ -28,7 +28,7 @@
   var HISTORY_ROUNDS = 40;
   var SEND_TIMEOUT_MS = 90000;
   var TITLE = '蓝毛小女仆';
-  var SUBTITLE = 'DeepSeek';
+  var SUBTITLE = '';
 
   /* ---- 本项目的“独特功能”用到的常量 ---- */
   var THEME_KEY = 'dsh-maid-chat/theme-v1';
@@ -214,6 +214,16 @@
     '.dsh-maid-slash-item:hover{background:rgba(70,120,220,.1)}',
     '.dsh-maid-slash-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.dsh-maid-slash-key{flex:0 0 auto;font-size:10.5px;color:rgba(40,70,130,.45)}',
+
+    /* ---------------- 看屏幕 / 盯屏 ---------------- */
+    '.dsh-maid-iconbtn[data-on="1"]{background:rgba(60,190,130,.2);color:#166b47}',
+    '.dsh-maid-watch{flex:0 0 auto;border:none;border-radius:999px;padding:2px 9px;font-size:10.5px;',
+    'cursor:pointer;font-family:inherit;white-space:nowrap;background:rgba(70,120,220,.1);color:rgba(35,65,125,.78)}',
+    '.dsh-maid-watch:hover{background:rgba(70,120,220,.2)}',
+    '.dsh-maid-watch[data-on="1"]{background:linear-gradient(180deg,#7fd6a8,#3fae7a);color:#fff;',
+    'box-shadow:0 0 0 3px rgba(60,190,130,.16)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-watch{background:rgba(120,160,230,.16);color:rgba(200,220,250,.8)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-watch[data-on="1"]{background:linear-gradient(180deg,#7fd6a8,#2f8f63);color:#06231a}',
   ].join('\n');
 
   /* ---------------- 录音与识别 ---------------- */
@@ -459,6 +469,9 @@
     var themeBtn = node('button', 'dsh-maid-iconbtn', '🎨');
     themeBtn.type = 'button';
     themeBtn.title = '换主题（浅蓝 / 夜色 / 樱粉）';
+    var lookBtn = node('button', 'dsh-maid-iconbtn', '👁');
+    lookBtn.type = 'button';
+    lookBtn.title = '让她看一眼你的屏幕（截图后直接问）';
     var exportBtn = node('button', 'dsh-maid-iconbtn', '💾');
     exportBtn.type = 'button';
     exportBtn.title = '把整段对话导出成 Markdown 复制走';
@@ -468,6 +481,7 @@
     head.appendChild(dot);
     head.appendChild(titleBox);
     head.appendChild(speakBtn);
+    head.appendChild(lookBtn);
     head.appendChild(themeBtn);
     head.appendChild(exportBtn);
     head.appendChild(clearBtn);
@@ -500,8 +514,15 @@
     var errEl = node('div', 'dsh-maid-err');
     var retryBtn = node('button', 'dsh-maid-retry', '重试这条');
     retryBtn.type = 'button';
+    var watchChip = node('button', 'dsh-maid-watch', '盯屏');
+    watchChip.type = 'button';
+    var zoomChip = node('button', 'dsh-maid-watch', '放大');
+    zoomChip.type = 'button';
+    zoomChip.title = '只看屏幕中间那一块（字会清楚很多）';
     var hintEl = node('div', 'dsh-maid-hint', HINT_TEXT);
     tools.appendChild(retryBtn);
+    tools.appendChild(watchChip);
+    tools.appendChild(zoomChip);
     tools.appendChild(errEl);
     tools.appendChild(hintEl);
 
@@ -593,7 +614,8 @@
       if (mood === 'calm') dot.removeAttribute('data-mood');
       else dot.setAttribute('data-mood', mood);
       var lv = levelOf(affinity);
-      subEl.textContent = SUBTITLE + ' · Lv.' + lv + ' ' + (MOOD_LABEL[mood] || '');
+      var head = SUBTITLE ? SUBTITLE + ' · ' : '';
+      subEl.textContent = head + 'Lv.' + lv + ' ' + (MOOD_LABEL[mood] || '');
     }
 
     function bumpAffinity() {
@@ -702,6 +724,192 @@
       input.value = item.text;
       autosize();
       void send();
+    }
+
+    /* ---------------- 看屏幕 / 盯屏 ----------------
+       抓屏走 dsh-pet 自己的 preload 桥 petBridge.captureScreen()（主进程 desktopCapturer 一次性读取），
+       不建流、不留存；抓到的图当普通附件塞进 /chat，走的是她本来就能看图的通道。 */
+    var WATCH_TICK_MS = 6000;
+    var WATCH_MIN_GAP_MS = 15000;
+    var WATCH_DIFF = 0.06;
+    var WATCH_MAX_SENDS = 20;
+    var watching = false;
+    var watchTimer = 0;
+    var lastSignature = null;
+    var lastWatchAt = 0;
+    var watchSends = 0;
+    var watchBusy = false;
+
+    function bridgeCapture() {
+      var bridge = window.petBridge;
+      if (!bridge || typeof bridge.captureScreen !== 'function') return Promise.resolve(null);
+      try {
+        return Promise.resolve(bridge.captureScreen()).catch(function () { return null; });
+      } catch (e) {
+        return Promise.resolve(null);
+      }
+    }
+
+    function loadImage(src) {
+      return new Promise(function (resolve) {
+        var img = new Image();
+        img.onload = function () { resolve(img); };
+        img.onerror = function () { resolve(null); };
+        img.src = src;
+      });
+    }
+
+    /* 64x36 灰度指纹：比“有没有变”用，不比内容 */
+    function signatureOf(img) {
+      try {
+        var c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 36;
+        var g = c.getContext('2d');
+        g.drawImage(img, 0, 0, 64, 36);
+        var d = g.getImageData(0, 0, 64, 36).data;
+        var arr = new Float32Array(64 * 36);
+        for (var i = 0, j = 0; i < d.length; i += 4, j++) {
+          arr[j] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+        }
+        return arr;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function diffOf(a, b) {
+      if (!a || !b || a.length !== b.length) return 1;
+      var sum = 0;
+      for (var i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+      return sum / a.length;
+    }
+
+    async function grabScreen() {
+      var shot = await bridgeCapture();
+      if (!shot || typeof shot.data !== 'string' || shot.data === '') return null;
+      var mediaType = shot.mediaType || 'image/jpeg';
+      var url = 'data:' + mediaType + ';base64,' + shot.data;
+      var img = await loadImage(url);
+      return { url: url, mediaType: mediaType, data: shot.data, img: img };
+    }
+
+    function useShot(got) {
+      setAttachment({ mediaType: got.mediaType, data: got.data, previewUrl: got.url });
+    }
+
+    async function takeLook() {
+      if (closed || sending) return;
+      flash('正在抓屏…');
+      var got = await grabScreen();
+      if (closed) return;
+      if (!got) { flash('抓不到屏幕画面（系统可能拒绝了录屏）'); return; }
+      useShot(got);
+      if (!input.value.trim()) {
+        input.value = '看看我屏幕上现在是什么，跟我说一句。';
+        autosize();
+      }
+      await send();
+    }
+
+    /* 整屏缩小后小字会糊：裁中间一块再发，等于给她一个放大镜 */
+    function cropShot(got, ratio) {
+      return new Promise(function (resolve) {
+        try {
+          var img = got.img;
+          var w = img.naturalWidth || img.width;
+          var h = img.naturalHeight || img.height;
+          if (!w || !h) { resolve(null); return; }
+          var cw = Math.max(1, Math.round(w * ratio));
+          var ch = Math.max(1, Math.round(h * ratio));
+          var sx = Math.max(0, Math.round((w - cw) / 2));
+          var sy = Math.max(0, Math.round((h - ch) / 2));
+          var c = document.createElement('canvas');
+          c.width = cw;
+          c.height = ch;
+          c.getContext('2d').drawImage(img, sx, sy, cw, ch, 0, 0, cw, ch);
+          var url = c.toDataURL('image/jpeg', 0.92);
+          resolve({ url: url, mediaType: 'image/jpeg', data: url.split(',')[1] });
+        } catch (e) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function zoomLook() {
+      if (closed || sending) return;
+      flash('正在放大抓屏…');
+      var got = await grabScreen();
+      if (closed) return;
+      if (!got) { flash('抓不到屏幕画面（系统可能拒绝了录屏）'); return; }
+      var cropped = await cropShot(got, 0.55);
+      if (!cropped) { flash('裁剪失败，改用整屏'); await takeLook(); return; }
+      setAttachment(cropped);
+      if (!input.value.trim()) {
+        input.value = '这是我屏幕中间放大的一块，帮我看看上面写了什么、在讲什么。';
+        autosize();
+      }
+      await send();
+    }
+
+    function paintWatch() {
+      watchChip.setAttribute('data-on', watching ? '1' : '0');
+      watchChip.textContent = watching ? '盯屏中' : '盯屏';
+      watchChip.title = watching
+        ? '每 6 秒看一次屏幕，画面明显变化时才开口（再点关闭）'
+        : '让她盯着屏幕：画面明显变化时她主动说一句';
+      hintEl.textContent = watching ? '盯屏中 · 已提醒 ' + watchSends + ' 次' : HINT_TEXT;
+    }
+
+    function stopWatch() {
+      watching = false;
+      if (watchTimer) { clearInterval(watchTimer); watchTimer = null; }
+      paintWatch();
+    }
+
+    async function watchTick() {
+      if (!watching || closed || sending || loading || watchBusy) return;
+      if (Date.now() - lastWatchAt < WATCH_MIN_GAP_MS) return;
+      if (watchSends >= WATCH_MAX_SENDS) {
+        stopWatch();
+        flash('盯屏已停：这轮已经提醒 ' + WATCH_MAX_SENDS + ' 次，再点一次继续');
+        return;
+      }
+      watchBusy = true;
+      try {
+        var got = await grabScreen();
+        if (closed) return;
+        if (!got) { stopWatch(); flash('盯屏已停：抓不到屏幕'); return; }
+        var sig = signatureOf(got.img);
+        if (!sig) { stopWatch(); flash('盯屏已停：屏幕指纹算不出来'); return; }
+        var delta = lastSignature ? diffOf(lastSignature, sig) : 0;
+        var first = !lastSignature;
+        lastSignature = sig;
+        if (first) return;
+        if (delta <= WATCH_DIFF) return;
+        if (input.value.trim() || sending) return;
+        lastWatchAt = Date.now();
+        watchSends += 1;
+        useShot(got);
+        input.value = '屏幕变了，你看到什么了？';
+        autosize();
+        await send();
+        paintWatch();
+      } finally {
+        watchBusy = false;
+      }
+    }
+
+    function toggleWatch() {
+      if (watching) { stopWatch(); flash('盯屏已关'); return; }
+      watching = true;
+      lastSignature = null;
+      lastWatchAt = 0;
+      watchSends = 0;
+      paintWatch();
+      flash('开始盯屏：画面明显变化时她会主动开口');
+      void watchTick();
+      watchTimer = setInterval(function () { void watchTick(); }, WATCH_TICK_MS);
     }
 
     function rowOf(item, pending) {
@@ -1185,6 +1393,9 @@
     });
     clearBtn.addEventListener('click', onClearClick);
     themeBtn.addEventListener('click', cycleTheme);
+    lookBtn.addEventListener('click', function () { void takeLook(); });
+    zoomChip.addEventListener('click', function () { void zoomLook(); });
+    watchChip.addEventListener('click', toggleWatch);
     exportBtn.addEventListener('click', exportChat);
     closeBtn.addEventListener('click', function () { close(); });
 
@@ -1204,6 +1415,7 @@
     function close() {
       if (closed) return;
       closed = true;
+      stopWatch();
       clearInterval(hearTimer);
       if (recorder) {
         try { recorder.cancel(); } catch (e) { /* ignore */ }
