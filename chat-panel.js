@@ -1236,21 +1236,20 @@
       })();
     }
     function applyAct(kind) {
-      dbg('applyAct kind=' + kind);
-      if (kind === 'home') {
-        if (petGoHome()) { followFor(300); return; }
-        flash('回不去原位（没找到宠物本体）');
-        return;
-      }
+      /* 两路一起发，谁先算谁：
+         1) 本地直接调 sprite.moveToCenter —— 同步生效，不依赖宿主状态流，永远会动；
+         2) 同时 POST 宿主 /position —— 让宿主那边也记成这个位置，重开 DSH 后她还在那个角。
+         之前只发宿主那一路，一旦 /state 长轮询那条流卡住，就会「宿主回 ok 但她不动」。 */
+      var local = kind === 'home' ? petGoHome(currentSprite()) : movePetTo(kind, currentSprite());
+      dbg('applyAct kind=' + kind + ' local=' + local + ' ' + spriteInfo());
+      if (local) followFor(1300);
       var corner = CORNERS[kind];
       if (!corner) return;
-      /* 优先走宿主自己的 /position 通道——和右键菜单「回到初始位置」同一条路径，
-        它还会做 surface/lock 校验，比在渲染端硬调 sprite 稳。失败了再退回本地位移。 */
       hostMove(corner.x, corner.y, petIdOf(), opts.surface || 'desktop').then(function (res) {
-        if (closed) return;
         dbg('hostMove result ok=' + res.ok + ' msg=' + (res.message || ''));
+        if (closed) return;
+        if (local) return;
         if (res.ok) { followFor(1300); return; }
-        if (movePetTo(kind)) { followFor(1300); return; }
         flash('走不过去：' + (res.message || '宿主和本地都没成功'));
       });
     }
@@ -2049,6 +2048,10 @@
       el: root,
       close: close,
       flash: flash,
+      /* 宠物窗口每次移动都会回调它（sprite.js:183 `this.chatMount?.refreshLayout()`）：
+         原版对话框用它跟着窗口重新排版。缺了它，任何位移——拖动、抛掷、宿主 /position——
+         都会在 sendBounds 里抛 TypeError，宠物内部坐标变了但窗口不动（"她怎么都不动" 的真凶）。 */
+      refreshLayout: function () { try { place(); } catch (e) { /* 排版失败不影响移动 */ } },
       setImageFile: setImageFile,
       setEncoded: setEncoded,
       startHear: function () { void hearStart(); },

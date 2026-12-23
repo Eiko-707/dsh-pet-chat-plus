@@ -1,5 +1,21 @@
 ﻿# 更新日志
 
+## 2.5.2
+
+### 修复
+- **对话窗开着时宠物完全动不了**（拖动、抛掷、宿主 /position 全部无效）。
+  根因：dsh-pet 的 sprite.js:183 每次窗口位移都会回调
+  	his.chatMount?.refreshLayout()，而重写的对话窗没有实现这个方法，
+  于是 sendBounds 在真正移动窗口前抛 TypeError——宠物内部坐标变了，窗口一次都没挪。
+  现在返回对象补上 efreshLayout()（跟着窗口重新排版对话窗）。
+
+### 改进
+- 走动改为**双通道同时发**：本地 sprite.moveToCenter 立即生效，同时 POST 宿主 /position
+  让宿主也记住位置（重开 DSH 后她还在那个角）。任一通道失效都不会「没反应」。
+
+### 测试
+- 真机（对话窗打开状态下，模拟点击「位置 → 左上」）：
+  pplyAct kind=tl local=true → hostMove ok=true → 窗口 990,-209 → -257,-290。
 ## 2.5.1
 
 ### 新增
