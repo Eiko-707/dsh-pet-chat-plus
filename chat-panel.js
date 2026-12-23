@@ -1236,22 +1236,32 @@
       })();
     }
     function applyAct(kind) {
-      /* 两路一起发，谁先算谁：
-         1) 本地直接调 sprite.moveToCenter —— 同步生效，不依赖宿主状态流，永远会动；
-         2) 同时 POST 宿主 /position —— 让宿主那边也记成这个位置，重开 DSH 后她还在那个角。
-         之前只发宿主那一路，一旦 /state 长轮询那条流卡住，就会「宿主回 ok 但她不动」。 */
-      var local = kind === 'home' ? petGoHome(currentSprite()) : movePetTo(kind, currentSprite());
-      dbg('applyAct kind=' + kind + ' local=' + local + ' ' + spriteInfo());
-      if (local) followFor(1300);
+      /* 先在渲染端走过去（播走路素材 + 自己插值窗口），**到位之后**再把位置同步给宿主，
+         这样宿主回的那条位移指令落地时她已经在那儿了，不会两套驱动互相拉。
+         本地走不动（拿不到 sprite / 尺寸）时才直接委托宿主。 */
       var corner = CORNERS[kind];
-      if (!corner) return;
-      hostMove(corner.x, corner.y, petIdOf(), opts.surface || 'desktop').then(function (res) {
-        dbg('hostMove result ok=' + res.ok + ' msg=' + (res.message || ''));
-        if (closed) return;
-        if (local) return;
-        if (res.ok) { followFor(1300); return; }
-        flash('走不过去：' + (res.message || '宿主和本地都没成功'));
+      var syncHost = function (fallback) {
+        if (!corner) return;
+        hostMove(corner.x, corner.y, petIdOf(), opts.surface || 'desktop').then(function (res) {
+          dbg('hostMove result ok=' + res.ok + ' msg=' + (res.message || ''));
+          if (closed) return;
+          if (fallback && !res.ok) flash('走不过去：' + (res.message || '宿主和本地都没成功'));
+        });
+      };
+      if (kind === 'home') {
+        var hug = petGoHome(currentSprite());
+        dbg('applyAct kind=home local=' + hug);
+        if (hug) followFor(1300);
+        return;
+      }
+      var local = walkPetTo(kind, currentSprite(), function () {
+        dbg('walk arrived kind=' + kind + ' pos=' + Math.round(currentSprite().pos.x) + ',' + Math.round(currentSprite().pos.y));
+        followFor(300);
+        syncHost(false);
       });
+      dbg('applyAct kind=' + kind + ' local=' + local + ' ' + spriteInfo());
+      if (local) { followFor(3600); return; }
+      syncHost(true);
     }
     function petIdOf() {
       var sprite = currentSprite();
@@ -2130,6 +2140,73 @@
     } catch (e) {
       console.warn('[dsh-maid-chat] 移动失败', e);
       return false;
+    }
+  }
+  /* 挑一个"走位"素材：dsh-pet 的动画全是 webm 视频，moves.actions 里就是走路动作
+     （本机是 螃蟹走路 / 原地漂浮踏步 / 原地左转奔跑）。优先挑名字带"走"的，其余随机。 */
+  function pickMoveAnim(sprite) {
+    try {
+      var moves = sprite.animations && sprite.animations.moves;
+      var actions = (moves && moves.actions) || [];
+      if (!actions.length) return null;
+      var walk = [];
+      for (var i = 0; i < actions.length; i++) {
+        if (actions[i] && /走|walk/i.test(String(actions[i].name || ''))) walk.push(actions[i].name);
+      }
+      var pool = walk.length ? walk : actions.map(function (a) { return a && a.name; });
+      return pool[Math.floor(Math.random() * pool.length)] || null;
+    } catch (e) { return null; }
+  }
+  /* 走过去：**播走路素材 + 自己插值窗口位移**，而不是整体滑过去。
+     dsh-pet 内置的漫游驱动（startMoveDrive）只沿 X 轴插值、落点还是随机的，
+     去角落要 X/Y 一起变，所以这里自己走，动画仍旧用它自己的素材。
+     走完调 handleEnded() 把走路段收掉、回到待机，否则她会原地走很久。 */
+  function walkPetTo(key, sprite, onArrive) {
+    var c = CORNERS[key];
+    var s = sprite || currentSprite();
+    if (!c || !s) return false;
+    if (typeof s.sendBounds !== 'function' || typeof s.moveToCenter !== 'function') return movePetTo(key, s);
+    var W = 0, H = 0;
+    try { if (typeof VIEW !== 'undefined' && VIEW && VIEW.w && VIEW.h) { W = VIEW.w; H = VIEW.h; } } catch (e) { }
+    if (!W || !H) { var flat = movePetTo(key, s); if (flat && onArrive) onArrive(); return flat; } /* 拿不到工作区尺寸就退回直滑 */
+    var hw = s.halfW || 0, hh = s.halfH || 0;
+    var sx = s.pos.x + hw, sy = s.pos.y + hh;
+    var tx = c.x * W, ty = c.y * H;
+    var dx = tx - sx, dy = ty - sy;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (!isFinite(dist) || dist < 10) { if (onArrive) onArrive(); return true; }
+    var dur = Math.max(900, Math.min(3200, (dist / 240) * 1000)); /* 约 240 px/s，夹在 0.9~3.2 秒 */
+    try {
+      s.stopMove(); /* 停掉内置漫游/弹簧，别和这两条腿抢窗口 */
+      var anim = pickMoveAnim(s);
+      if (anim && typeof s.switchTo === 'function') {
+        s.facing = dx >= 0 ? 'right' : 'left'; /* facing 必须在 switchTo 之前：它在 onReady 里贴 scaleX(-1) */
+        s.switchTo(anim, true);
+      }
+      s.walkToken = (s.walkToken || 0) + 1;
+      var token = s.walkToken;
+      var t0 = performance.now();
+      var step = function () {
+        if (s.walkToken !== token) return; /* 被新的走动/拖动接管 */
+        if (s.dragState && s.dragState.active) { s.walkToken++; return; }
+        var p = Math.min((performance.now() - t0) / dur, 1);
+        var e2 = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; /* easeInOut：起步收尾都软 */
+        s.sendBounds(sx - hw + dx * e2, sy - hh + dy * e2);
+        if (p < 1) { requestAnimationFrame(step); return; }
+        s.sendBounds(tx - hw, ty - hh);
+        s.customPos = { rx: c.x, ry: c.y };
+        try { if (typeof s.handleEnded === 'function') s.handleEnded(); } catch (e3) { /* 收尾失败不影响到位 */ }
+        /* 到位之后才通知外面（同步宿主位置）——提前发会让宿主再回一条同类位移指令，
+           两套驱动同时拉窗口，走起来会一抖一抖。 */
+        if (onArrive) { try { onArrive(); } catch (e4) { /* 通知失败不影响已经到位 */ } }
+      };
+      requestAnimationFrame(step);
+      return true;
+    } catch (e) {
+      console.warn('[dsh-maid-chat] 走过去失败，退回直滑', e);
+      var back = movePetTo(key, s);
+      if (back && onArrive) onArrive();
+      return back;
     }
   }
   function petGoHome(sprite) {
