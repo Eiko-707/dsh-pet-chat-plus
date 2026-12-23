@@ -124,7 +124,9 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 > 去不了指定位置。所以位置自己算、动画仍旧用它的素材。
 > 到位之后才把位置同步给宿主 `/position`（让宿主也记住），避免两套驱动同时拉窗口导致抖动。
 
-取景条长这样：
+位置九宫格与取景条长这样：
+
+![位置](docs/screenshot-position.png)
 
 ![取景](docs/screenshot-picker.png)
 
