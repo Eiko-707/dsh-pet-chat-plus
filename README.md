@@ -285,6 +285,10 @@ Copy-Item .\chat-panel.js .\harness\
   "callsignWritten": "老王", "hotkeyOpened": 1, "rootGone": true }
 ```
 
+> CI：工作流内容在 [`docs/ci.example.yml`](docs/ci.example.yml)。
+> 想启用就把这个文件复制成 `.github/workflows/ci.yml` 再推一次
+> （需要 token 带 `workflow` 权限；首次上传时这份权限没开，所以先以示例文件形式留在仓库里）。
+
 ---
 
 ## 已知限制
