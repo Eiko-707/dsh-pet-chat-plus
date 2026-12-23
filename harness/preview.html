@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>maid chat preview</title>
+<style>html,body{margin:0;padding:0;background:#eef2f8;} body{width:392px;height:480px;overflow:hidden;}</style>
+</head>
+<body>
+<script>
+  /* localStorage 兜底：file:// 下可能抛错，用内存实现顶上 */
+  (function () {
+    try {
+      window.localStorage.setItem('__probe__', '1');
+      window.localStorage.removeItem('__probe__');
+    } catch (e) {
+      var mem = {};
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: function (k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+          setItem: function (k, v) { mem[k] = String(v); },
+          removeItem: function (k) { delete mem[k]; },
+          clear: function () { mem = {}; },
+        },
+      });
+    }
+  })();
+</script>
+<script src="./shared-core.js"></script>
+<script src="./chat-panel.js"></script>
+<script>
+  /* ---------- 截图预览用假数据：全部是测试内容，不含任何真实对话 ---------- */
+  var FAKE_MEMORY = {
+    version: 1,
+    firstMet: '2026-12-01T08:00:00.000Z',
+    lastSeen: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+    callsign: '你',
+    affinity: 24,
+    rounds: 18,
+    topics: [{ text: '今天好热', at: '2026-12-22T09:00:00.000Z' }, { text: '记得喝水', at: '2026-12-23T01:00:00.000Z' }],
+  };
+
+  var HISTORY = [
+    { role: 'user', content: '今天好像有点热，你帮我看看窗外？', ts: Date.now() - 5 * 60000 },
+    { role: 'assistant', content: '外面太阳大大的，你记得多喝水呀～', ts: Date.now() - 4 * 60000 },
+    { role: 'user', content: '那我们晚点再出门', ts: Date.now() - 3 * 60000 },
+    { role: 'assistant', content: '好呀，我先把小风扇搬到角落里等你。', ts: Date.now() - 2 * 60000 },
+  ];
+  var REPLIES = [
+    '收到～我在这儿等着，你忙完再叫我。',
+    '好呀，那我蹲在旁边不说话（小声）。',
+    '这句我记住了，晚点提醒你。',
+  ];
+  var replyAt = 0;
+
+  window.petBridge = {
+    setInputRegions: function () {},
+    setInputBusy: function () {},
+    setInteractive: function () {},
+    readMemory: function () { return Promise.resolve(JSON.stringify(FAKE_MEMORY)); },
+    writeMemory: function () { return Promise.resolve(true); },
+    debugLog: function () {},
+    captureScreen: function () {
+      /* 一张纯色占位图，够走通“看一眼”的链路 */
+      var c = document.createElement('canvas');
+      c.width = 320; c.height = 200;
+      var g = c.getContext('2d');
+      g.fillStyle = '#cfe0f5'; g.fillRect(0, 0, 320, 200);
+      g.fillStyle = '#8fb6e8'; g.fillRect(20, 24, 280, 60);
+      g.fillStyle = '#ffffff'; g.fillRect(20, 100, 190, 16);
+      g.fillStyle = '#ffffff'; g.fillRect(20, 128, 240, 16);
+      return Promise.resolve({ mediaType: 'image/png', data: c.toDataURL('image/png').split(',')[1], width: 320, height: 200 });
+    },
+  };
+
+  window.sprites = [
+    {
+      pet: { id: 'main' },
+      pos: { x: 620, y: 320 },
+      halfW: 60,
+      halfH: 80,
+      facing: 'right',
+      moveToCenter: function () {},
+      goHome: function () {},
+      sendBounds: function () {},
+    },
+  ];
+  window.VIEW = { x: 0, y: 0, w: 1280, h: 800 };
+
+  window.fetch = function (url, init) {
+    var method = (init && init.method) || 'GET';
+    var body = {};
+    try { body = init && init.body ? JSON.parse(init.body) : {}; } catch (e) {}
+    var payload;
+    if (method === 'GET') payload = { ok: true, messages: HISTORY, rounds: 40 };
+    else if (method === 'DELETE') payload = { ok: true, removed: HISTORY.length };
+    else if (window.__failOnce) {
+      window.__failOnce = false;
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          resolve({ ok: true, status: 200, json: function () { return Promise.resolve({ ok: false, reason: 'test', message: '网络开小差了，我只是在测试提示条的样子' }); } });
+        }, 700);
+      });
+    } else payload = { ok: true, text: REPLIES[replyAt++ % REPLIES.length] };
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        resolve({ ok: true, status: 200, json: function () { return Promise.resolve(payload); } });
+      }, 500);
+    });
+  };
+
+  var THEME_KEY = 'dsh-maid-chat/theme-v1';
+  window.__mount = null;
+
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  window.__prep = async function (kind, theme) {
+    try { if (window.__mount) window.__mount.close(); } catch (e) {}
+    window.__mount = null;
+    document.body.innerHTML = '';
+    window.__failOnce = false;
+    try { localStorage.removeItem('dsh-maid-chat/history-v1'); } catch (e) {}
+    if (theme && theme !== 'light') localStorage.setItem(THEME_KEY, JSON.stringify(theme));
+    else localStorage.removeItem(THEME_KEY);
+
+    window.__mount = window.PetShared.mountChatDialog({
+      petId: 'main',
+      baseUrl: 'http://127.0.0.1:0/dsh-pet-7340/chat',
+      surface: 'desktop',
+      x: 32,
+      y: 22,
+      clamp: function () { return { x: 0, y: 0, w: 392, h: 480 }; },
+    });
+    await wait(900); /* 等历史加载完 */
+
+    var input = document.querySelector('.dsh-maid-input');
+    var send = document.querySelector('.dsh-maid-send');
+
+    if (kind === 'picker') {
+      input.value = '/';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(260);
+    } else if (kind === 'pos') {
+      input.value = '/';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(260);
+      var first = document.querySelector('.dsh-maid-slash-item');
+      /* 快捷词是 mousedown 触发的（防止焦点丢失），所以这里要派发真实 mousedown */
+      if (first) first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      await wait(320);
+    } else if (kind === 'toast') {
+      window.__failOnce = true;
+      input.value = '测试一下失败提示条长什么样';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      send.click();
+      await wait(1500);
+    } else if (kind === 'zoom') {
+      var chips = document.querySelectorAll('.dsh-maid-watch');
+      for (var i = 0; i < chips.length; i++) {
+        if ((chips[i].textContent || '').indexOf('放大') >= 0) { chips[i].click(); break; }
+      }
+      await wait(400);
+    } else if (kind === 'typing') {
+      input.value = '帮我把今天要做的事列一下';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await wait(200);
+    }
+    return true;
+  };
+</script>
+</body>
+</html>

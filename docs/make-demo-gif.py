@@ -1,4 +1,7 @@
-"""把 docs 里的真实截图做成 15 秒 README 轮播 GIF。"""
+"""把 docs 里的真实截图做成 15 秒 README 轮播 GIF。
+
+截图由 harness/shots.js 用 Electron 渲染 chat-panel.js 生成（假数据，不含真实对话）。
+"""
 import os
 from PIL import Image
 
@@ -7,15 +10,16 @@ OUT = os.path.join(DOCS, "screenshot-demo.gif")
 
 ORDER = [
     "screenshot-light.png",
-    "screenshot-picker.png",
+    "screenshot-slash.png",
     "screenshot-position.png",
+    "screenshot-zoom.png",
     "screenshot-toast.png",
     "screenshot-night.png",
     "screenshot-sakura.png",
 ]
 
 W, H = 392, 544          # 输出画布（比原图小一圈，压体积）
-MS = 2500                # 每帧 2.5 秒 -> 6 帧 15 秒
+MS = 2100                # 7 帧 x 2.1 秒 ≈ 15 秒
 
 
 def letterbox(path):

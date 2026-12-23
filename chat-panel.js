@@ -1234,7 +1234,12 @@
       if (!item) return;
       closeSlash();
       /* 特殊项：不发送文字，直接开对应的浮层（位置九宫格） */
-      if (item.special === 'pos') { openPos(); return; }
+      if (item.special === 'pos') {
+        input.value = ''; /* 把打进来的那个「/」擦掉，不然它会一直躺在输入框里 */
+        autosize();
+        openPos();
+        return;
+      }
       input.value = item.text;
       autosize();
       void send();

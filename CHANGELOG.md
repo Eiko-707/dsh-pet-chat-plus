@@ -7,6 +7,13 @@
 - 新增 **[CREDITS.md](CREDITS.md)**：逐项列出用到的上游代码、美术素材、接口参考与致谢。
 - README 末尾新增「出处与致谢」，明确本项目是 dsh-pet 的补丁，并感谢 DeepSeek Harness 与 Cordis。
 - `README.en.md` 补 Credits 段。
+- README 顶部新增 **15 秒界面轮播 GIF**（`docs/screenshot-demo.gif`）。
+
+### 修复
+- **所有 README 截图重拍**：之前的截图是从真机上裁下来的，里面带着真实聊天内容；
+  现在改用 `harness/preview.html` + `harness/shots.js` 在 Electron 里**渲染同一份 `chat-panel.js`**、
+  喂一组纯测试对话再截图，画面一致但没有任何真实信息。7 张图 + GIF 一并更换。
+- 顺手修掉一个小毛病：打 `/` 选「📍 位置」之后，输入框里那个 `/` 不再残留在里面。
 
 ## 2.7.1
 

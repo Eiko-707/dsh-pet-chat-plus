@@ -17,9 +17,10 @@
 >
 > **下载**：[Releases](https://github.com/Eiko-707/dsh-pet-chat-plus/releases) — 最新 `v2.7.2` 打包（zip，解压后跑 `install.ps1`）
 
-![界面一览：浅蓝 / 快捷词 / 位置九宫格 / 提示条 / 夜色 / 樱粉](docs/screenshot-demo.gif)
+![界面一览：浅蓝 / 快捷词 / 位置九宫格 / 取景 / 提示条 / 夜色 / 樱粉](docs/screenshot-demo.gif)
 
-<sub>上面是真实截图轮播（15 秒，6 帧）：浅蓝主题 → `/` 快捷词 → 位置九宫格 → 提示条 → 夜色 → 樱粉。</sub>
+<sub>上面是 15 秒轮播（7 帧）：浅蓝主题 → `/` 快捷词 → 位置九宫格 → 取景条 → 提示条 → 夜色 → 樱粉。
+截图由 `harness/shots.js` 在 Electron 里渲染本仓库的 `chat-panel.js` 生成，喂的是测试对话，不含任何真实内容。</sub>
 
 ---
 
@@ -152,11 +153,13 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 > 去不了指定位置。所以位置自己算、动画仍旧用它的素材。
 > 到位之后才把位置同步给宿主 `/position`（让宿主也记住），避免两套驱动同时拉窗口导致抖动。
 
-位置九宫格与取景条长这样：
+位置九宫格、取景条、`/` 快捷词长这样：
 
 ![位置](docs/screenshot-position.png)
 
-![取景](docs/screenshot-picker.png)
+![取景](docs/screenshot-zoom.png)
+
+![快捷词](docs/screenshot-slash.png)
 
 出错时不再是刺眼的红字，而是一条浮在输入框上方的柔和提示——**它绝对定位，不占布局**，
 提示再长也撑不大窗口，点一下就能关掉：
