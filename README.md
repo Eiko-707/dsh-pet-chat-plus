@@ -109,6 +109,11 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 ![取景](docs/screenshot-picker.png)
 
+出错时不再是刺眼的红字，而是一条浮在输入框上方的柔和提示——**它绝对定位，不占布局**，
+提示再长也撑不大窗口，点一下就能关掉：
+
+![提示条](docs/screenshot-toast.png)
+
 ---
 
 ## 她会记得你

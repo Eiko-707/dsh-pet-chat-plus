@@ -140,8 +140,20 @@
     '.dsh-maid-send:hover{filter:brightness(1.06)}',
     '.dsh-maid-send:disabled{opacity:.45;cursor:default;filter:none}',
     '.dsh-maid-tools{display:flex;align-items:center;gap:6px;margin-top:5px;min-height:14px}',
-    '.dsh-maid-err{flex:1 1 auto;font-size:11.5px;color:#d9483b;white-space:pre-wrap;overflow-wrap:anywhere}',
-    '.dsh-maid-hint{font-size:10.5px;color:rgba(40,70,130,.4);white-space:nowrap}',
+    /* 提示条：绝对定位浮在输入区上方，不再参与布局 —— 再长的提示也撑不大面板 */
+    '.dsh-maid-err{position:absolute;left:12px;right:12px;bottom:118px;z-index:8;display:none;',
+    'padding:7px 10px 7px 25px;border-radius:11px;font-size:11.5px;line-height:1.5;text-align:left;',
+    'color:#3d5e93;background:rgba(246,250,255,.97);border:1px solid rgba(120,160,220,.4);',
+    'box-shadow:0 10px 24px rgba(28,58,120,.16);white-space:pre-wrap;overflow-wrap:anywhere;',
+    'pointer-events:auto;cursor:default;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
+    '.dsh-maid-err[data-on="1"]{display:-webkit-box;animation:dmc-toast-in .18s ease-out}',
+    /* 带了图片时输入区变高，提示条跟着上移，避免压住缩略图 */
+    '.dsh-maid-chat[data-attach="1"] .dsh-maid-err{bottom:158px}',
+    '@keyframes dmc-toast-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}',
+    '.dsh-maid-err::before{content:"";position:absolute;left:9px;top:11px;width:8px;height:8px;border-radius:50%;',
+    'background:linear-gradient(180deg,#8fb8ff,#4b7fe0);box-shadow:0 0 0 3px rgba(110,155,230,.16)}',
+    '.dsh-maid-hint{margin-left:auto;flex:1 1 auto;text-align:right;font-size:10.5px;',
+    'color:rgba(40,70,130,.4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 
     /* 麦克风：默认灰，录音时红并轻微脉动，识别中禁用 */
     '.dsh-maid-mic{flex:0 0 auto;width:32px;height:32px;margin-left:2px;display:inline-flex;align-items:center;',
@@ -274,9 +286,22 @@
     'background:radial-gradient(circle at 50% 118%,#d8fbe8 0%,#f4fffa 72%);',
     'box-shadow:inset 0 0 0 1px rgba(47,168,107,.4),0 0 0 3px rgba(70,205,140,.16)}',
 
-    /* 面板：更柔的边、双层阴影、顶部内高光 */
-    '.dsh-pet-chat.dsh-maid-chat{border-radius:16px;border:1px solid rgba(90,140,225,.22);',
+    /* 面板：更柔的边、双层阴影、顶部内高光（relative 供浮动提示条定位） */
+    '.dsh-pet-chat.dsh-maid-chat{position:relative;border-radius:16px;border:1px solid rgba(90,140,225,.22);',
     'box-shadow:0 22px 56px rgba(20,40,90,.26),0 2px 6px rgba(20,40,90,.1),inset 0 1px 0 #fff}',
+    /* 提示条的错误态：柔和的珊瑚色，不用刺眼的纯红 */
+    '.dsh-maid-err[data-kind="err"]{color:#a2503f;background:rgba(255,247,245,.98);',
+    'border-color:rgba(233,155,140,.5);box-shadow:0 10px 24px rgba(175,72,50,.16)}',
+    '.dsh-maid-err[data-kind="err"]::before{background:linear-gradient(180deg,#f2a08c,#d4654b);',
+    'box-shadow:0 0 0 3px rgba(226,120,95,.16)}',
+    '.dsh-maid-err[data-kind="ok"]::before{background:linear-gradient(180deg,#9fe0b4,#3fa96b);',
+    'box-shadow:0 0 0 3px rgba(80,190,130,.16)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-err{background:rgba(34,50,80,.97);color:#c6d7f1;',
+    'border-color:rgba(110,150,210,.42)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-err[data-kind="err"]{background:rgba(64,38,34,.97);',
+    'color:#f2bdb0;border-color:rgba(205,115,92,.46)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-err{background:rgba(255,248,252,.97);color:#8f4a6a;',
+    'border-color:rgba(232,166,198,.46)}',
     '.dsh-maid-head{padding:10px 10px 10px 11px;gap:9px}',
     '.dsh-maid-title{font-size:14.5px;letter-spacing:.2px}',
     '.dsh-maid-title.is-editing{outline:none;border-radius:6px;background:#fff;',
@@ -750,7 +775,6 @@
     tools.appendChild(retryBtn);
     tools.appendChild(watchChip);
     tools.appendChild(zoomChip);
-    tools.appendChild(errEl);
     tools.appendChild(hintEl);
 
     foot.appendChild(attachBar);
@@ -788,6 +812,7 @@
     root.appendChild(list);
     root.appendChild(foot);
     root.appendChild(pill);
+    root.appendChild(errEl);
     document.body.appendChild(root);
 
     /* ---------------- 布局 ---------------- */
@@ -1097,6 +1122,7 @@
     var pickOpen = false;
     function openPick() {
       pickOpen = true;
+      hideTip(); /* 取景条和提示条抢同一块地方，先让位 */
       pickBox.setAttribute('data-on', '1');
       zoomChip.setAttribute('data-on', '1');
     }
@@ -1110,6 +1136,7 @@
     function syncSlash() {
       var value = input.value;
       if (value.charAt(0) !== '/') { closeSlash(); return; }
+      hideTip(); /* 快捷词浮层出现时，提示条让位 */
       var q = value.slice(1).trim().toLowerCase();
       var hit = [];
       for (var i = 0; i < QUICK.length; i++) {
@@ -1376,15 +1403,33 @@
       paintMic();
     }
 
-    function flash(text) {
-      errEl.textContent = String(text || '');
+    /* 提示条：浮在输入区上方的小胶囊，不参与布局，所以再长也不会把面板撑高 */
+    var TIP_ERR = /失败|异常|出错|抓不到|打不开|没有可用|没听到|没录到|没听清|无法|拒绝|停了|停：/;
+    var TIP_OK = /已复制|已开启|已关闭|已清空|改成|记住|升到|换成|开始盯屏/;
+    var flashTimer = null;
+
+    function hideTip() {
+      if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+      errEl.removeAttribute('data-on');
+      errEl.textContent = '';
+    }
+
+    function flash(text, kind) {
+      var s = String(text || '');
+      if (!s) { hideTip(); return; }
+      var k = kind || (TIP_ERR.test(s) ? 'err' : (TIP_OK.test(s) ? 'ok' : 'info'));
+      errEl.textContent = s;
+      errEl.setAttribute('data-kind', k);
+      errEl.removeAttribute('data-on');
+      void errEl.offsetWidth; /* 重启动画 */
+      errEl.setAttribute('data-on', '1');
       if (flashTimer) clearTimeout(flashTimer);
       flashTimer = setTimeout(function () {
         flashTimer = null;
-        if (errEl.textContent === String(text || '')) errEl.textContent = '';
-      }, 4000);
+        if (errEl.textContent === s) hideTip();
+      }, k === 'err' ? 8000 : 3200);
     }
-    var flashTimer = null;
+    errEl.addEventListener('click', hideTip);
 
     /* ---------------- 图片 ---------------- */
     function setAttachment(next) {
@@ -1392,9 +1437,11 @@
       if (attachment) {
         thumb.src = attachment.previewUrl || ('data:' + attachment.mediaType + ';base64,' + attachment.data);
         attachBar.setAttribute('data-on', '1');
+        root.setAttribute('data-attach', '1');
       } else {
         thumb.removeAttribute('src');
         attachBar.setAttribute('data-on', '0');
+        root.removeAttribute('data-attach');
       }
       place();
     }
@@ -1670,7 +1717,7 @@
       var text = input.value.trim();
       if (!text && !attachment) return;
       if (!text && attachment) text = '看看这个';
-      errEl.textContent = '';
+      hideTip();
       var att = attachment;
 
       items.push({ role: 'user', content: text, ts: Date.now() });
