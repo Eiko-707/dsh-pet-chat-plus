@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh">
+<head><meta charset="utf-8"><title>chat-panel harness</title></head>
+<body>
+<script>
+  /* localStorage 兜底：file:// 下可能抛错，用内存实现顶上 */
+  (function () {
+    try {
+      window.localStorage.setItem('__probe__', '1');
+      window.localStorage.removeItem('__probe__');
+    } catch (e) {
+      var mem = {};
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem: function (k) { return Object.prototype.hasOwnProperty.call(mem, k) ? mem[k] : null; },
+          setItem: function (k, v) { mem[k] = String(v); },
+          removeItem: function (k) { delete mem[k]; },
+          clear: function () { mem = {}; },
+        },
+      });
+    }
+  })();
+</script>
+<script src="./shared-core.js"></script>
+<script src="./chat-panel.js"></script>
+<script>
+  window.__report = { stage: 'init', steps: [] };
+
+  window.petBridge = {
+    setInputRegions: function () { window.__regions = (window.__regions || 0) + 1; },
+    setInputBusy: function () {},
+    setInteractive: function () {},
+  };
+
+  (function fakeAudio() {
+    var procs = [];
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: function () {
+          window.__report.steps.push('getUserMedia');
+          return Promise.resolve({ getTracks: function () { return [{ stop: function () {} }]; } });
+        },
+      },
+    });
+    window.AudioContext = function (opts) {
+      var self = this;
+      this.sampleRate = (opts && opts.sampleRate) || 48000;
+      this.destination = {};
+      this.state = 'running';
+      this.resume = function () {
+        self.__timer = setInterval(function () {
+          for (var k = 0; k < procs.length; k++) {
+            var p = procs[k];
+            if (typeof p.onaudioprocess !== 'function') continue;
+            var buf = new Float32Array(4096);
+            for (var i = 0; i < buf.length; i++) buf[i] = i % 2 ? 0.4 : -0.4;
+            p.onaudioprocess({ inputBuffer: { getChannelData: function () { return buf; } } });
+          }
+        }, 60);
+        return Promise.resolve();
+      };
+      this.close = function () { clearInterval(self.__timer); return Promise.resolve(); };
+      this.createMediaStreamSource = function () { return { connect: function () {}, disconnect: function () {} }; };
+      this.createScriptProcessor = function () {
+        var p = { connect: function () {}, disconnect: function () {}, onaudioprocess: null };
+        procs.push(p);
+        return p;
+      };
+    };
+  })();
+
+  var fakeHistory = {
+    ok: true,
+    messages: [
+      { role: 'user', content: '在吗', ts: 1735000000000 },
+      { role: 'assistant', content: '在的主人～今天想干什么呀？', ts: 1735000060000 },
+    ],
+  };
+  window.fetch = async function (url, init) {
+    var u = String(url);
+    var method = (init && init.method) || 'GET';
+    window.__report.steps.push('fetch ' + method);
+    if (u.indexOf('/voice/hear') >= 0) {
+      return { json: async function () { return { ok: true, text: '把窗户关一下' }; } };
+    }
+    if (method === 'GET') return { json: async function () { return fakeHistory; } };
+    if (method === 'POST') {
+      if (window.__failNext) {
+        window.__failNext = false;
+        return { json: async function () { return { ok: false, reason: 'generate-error', message: '假失败' }; } };
+      }
+      return { json: async function () { return { ok: true, text: '好耶！主人最好了～' }; } };
+    }
+    return { json: async function () { return { ok: true, removed: 2 }; } };
+  };
+
+  function root() { return document.getElementById('dsh-maid-chat-root'); }
+  function q(sel) { var r = root(); return r ? r.querySelector(sel) : null; }
+
+  function check() {
+    var r = {};
+    var el = root();
+    r.hasRoot = !!el;
+    if (el) {
+      var rc = el.getBoundingClientRect();
+      r.rect = { x: Math.round(rc.x), y: Math.round(rc.y), w: Math.round(rc.width), h: Math.round(rc.height) };
+      r.rows = el.querySelectorAll('.dsh-maid-row').length;
+      r.input = (el.querySelector('.dsh-maid-input') || {}).value;
+      r.err = (el.querySelector('.dsh-maid-err') || {}).textContent;
+      r.sub = (el.querySelector('.dsh-maid-sub') || {}).textContent;
+      r.theme = el.getAttribute('data-theme');
+      r.mood = (el.querySelector('.dsh-maid-dot') || {}).getAttribute
+        ? el.querySelector('.dsh-maid-dot').getAttribute('data-mood')
+        : null;
+      var slash = el.querySelector('.dsh-maid-slash');
+      r.slashOn = slash ? slash.getAttribute('data-on') === '1' : false;
+      r.slashCount = slash ? slash.querySelectorAll('.dsh-maid-slash-item').length : 0;
+      var sel = slash ? slash.querySelector('.dsh-maid-slash-item[data-sel="1"]') : null;
+      r.slashSel = sel ? sel.textContent : null;
+      r.retryOn = (el.querySelector('.dsh-maid-retry') || {}).getAttribute
+        ? el.querySelector('.dsh-maid-retry').getAttribute('data-on') === '1'
+        : false;
+    }
+    return r;
+  }
+
+  try {
+    var m = window.PetShared.mountChatDialog({
+      petId: 'main',
+      baseUrl: 'dsh-pet-bridge://dsh-pet/dsh-pet-7340/chat',
+      surface: 'desktop',
+      getAnchor: function () { return { x: 30, y: 40 }; },
+      clamp: function () { return { x: 0, y: 0, w: 900, h: 760 }; },
+      onPlace: function () { window.__placed = (window.__placed || 0) + 1; },
+      onSent: function () { window.__sent = true; },
+      onClose: function () { window.__closed = true; },
+    });
+    window.__mount = m;
+    window.__report.stage = 'mounted';
+    window.__report.apiKeys = Object.keys(m || {});
+  } catch (e) {
+    window.__report.stage = 'mount-error';
+    window.__report.error = String((e && e.stack) || e);
+  }
+
+  function step(name, fn) {
+    try { fn(); } catch (e) { window.__report.steps.push(name + '-ERR ' + String((e && e.message) || e)); }
+  }
+
+  setTimeout(function () {
+    step('history', function () { window.__report.afterHistory = check(); });
+  }, 800);
+
+  /* 1) 正常发一条，她的回复含“好耶”→ 情绪应变 happy */
+  setTimeout(function () {
+    step('send', function () {
+      var input = q('.dsh-maid-input');
+      input.value = '你好呀';
+      input.dispatchEvent(new Event('input'));
+      q('.dsh-maid-send').click();
+    });
+  }, 1000);
+
+  setTimeout(function () {
+    step('afterSend', function () {
+      window.__report.afterSend = check();
+      window.__report.sentCallback = !!window.__sent;
+    });
+  }, 1600);
+
+  /* 2) 按住麦克风 → 松手 → 识别文字进输入框 */
+  setTimeout(function () {
+    step('mic-down', function () {
+      q('.dsh-maid-mic').dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, bubbles: true }));
+    });
+  }, 1900);
+  setTimeout(function () {
+    step('mic-up', function () {
+      q('.dsh-maid-mic').dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerId: 1, bubbles: true }));
+    });
+  }, 2500);
+  setTimeout(function () {
+    step('afterHear', function () {
+      window.__report.afterHear = check();
+      window.__report.hearWorked = String((window.__report.afterHear.input || '')).indexOf('把窗户关一下') >= 0;
+    });
+  }, 3200);
+
+  /* 3) 换主题：light → night → sakura → light */
+  setTimeout(function () {
+    step('theme1', function () {
+      q('.dsh-maid-iconbtn[title^="换主题"]').click();
+      window.__report.themeAfter1 = check().theme;
+    });
+  }, 3400);
+  setTimeout(function () {
+    step('theme2', function () {
+      q('.dsh-maid-iconbtn[title^="换主题"]').click();
+      window.__report.themeAfter2 = check().theme;
+    });
+  }, 3600);
+  setTimeout(function () {
+    step('theme3', function () {
+      q('.dsh-maid-iconbtn[title^="换主题"]').click();
+      window.__report.themeAfter3 = check().theme;
+    });
+  }, 3800);
+
+  /* 4) 导出 Markdown */
+  setTimeout(function () {
+    step('export', function () {
+      q('.dsh-maid-iconbtn[title^="把整段对话导出"]').click();
+      window.__report.exportFlash = (q('.dsh-maid-err') || {}).textContent;
+    });
+  }, 4000);
+
+  /* 5) 斜杠快捷指令：输入 / → 浮层 → 下移一项 → 回车发出 */
+  setTimeout(function () {
+    step('slash-open', function () {
+      var input = q('.dsh-maid-input');
+      input.value = '/';
+      input.dispatchEvent(new Event('input'));
+      window.__report.slashOpened = check();
+    });
+  }, 4300);
+  setTimeout(function () {
+    step('slash-move', function () {
+      q('.dsh-maid-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      window.__report.slashMoved = check();
+    });
+  }, 4500);
+  setTimeout(function () {
+    step('slash-run', function () {
+      q('.dsh-maid-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+  }, 4700);
+  setTimeout(function () {
+    step('afterQuick', function () {
+      window.__report.afterQuick = check();
+      window.__report.quickSent = window.__report.afterQuick.rows > window.__report.slashOpened.rows;
+    });
+  }, 5300);
+
+  /* 6) 失败一次 → 重试 */
+  setTimeout(function () {
+    step('fail', function () {
+      window.__failNext = true;
+      var input = q('.dsh-maid-input');
+      input.value = '这句会失败';
+      input.dispatchEvent(new Event('input'));
+      q('.dsh-maid-send').click();
+    });
+  }, 5600);
+  setTimeout(function () {
+    step('afterFail', function () { window.__report.afterFail = check(); });
+  }, 6100);
+  setTimeout(function () {
+    step('retry', function () { q('.dsh-maid-retry').click(); });
+  }, 6300);
+  setTimeout(function () {
+    step('afterRetry', function () {
+      window.__report.afterRetry = check();
+      window.__report.rowsGrew = window.__report.afterRetry.rows > window.__report.afterFail.rows;
+    });
+  }, 6900);
+
+  /* 7) 关闭 */
+  setTimeout(function () {
+    step('close', function () {
+      if (!window.__mount) return;
+      window.__mount.flash('测试提示');
+      window.__report.flashText = (document.querySelector('.dsh-maid-err') || {}).textContent;
+      window.__mount.close();
+      window.__report.closedCallback = !!window.__closed;
+      window.__report.rootGone = !root();
+    });
+  }, 7200);
+</script>
+</body>
+</html>

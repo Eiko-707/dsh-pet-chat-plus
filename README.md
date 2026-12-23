@@ -1,0 +1,179 @@
+# 桌宠对话增强 · dsh-pet-chat-plus
+
+> 给 [DSH](https://github.com/deepseek-ai) 的桌面宠物换一个**真正能聊天**的窗口：常驻不关、有历史、能语音、能中断、能重试，还能看出她的心情。
+
+![status](https://img.shields.io/badge/status-stable-3f79e0)
+![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4a86ee)
+![license](https://img.shields.io/badge/license-MIT-22a86a)
+![deps](https://img.shields.io/badge/dependencies-0-f29915)
+
+原版宠物按 L 弹出的输入框，发完一句话窗口就关了，回复只在气泡里停留十几秒，聊两轮就找不到上文。
+这个补丁把那一个输入框换成一个**常驻的对话窗**——并且加了一批原版没有的东西。
+
+![浅蓝主题](docs/screenshot-light.png)
+
+---
+
+## 和原版比
+
+| | 原版 | 本补丁 |
+|---|---|---|
+| 对话形态 | 一次性弹框，回车即关 | **常驻窗口**，可拖动、可缩放内容区 |
+| 历史 | 回复 10 秒后消失 | **自动载入最近 40 轮**，可滚动回看 |
+| 语音输入 | 按住 `M` 说话，识别后直接发 | 按住 `🎤`（或 `M`），**文字先落进输入框**，能改再发 |
+| 中断生成 | 不支持 | **发送键变「停止」**，随时打断 |
+| 失败处理 | 要自己重打一遍 | **「重试这条」**一键重发，原话保留 |
+| 复制消息 | 要自己划选 | **点一下整条复制** |
+| 贴图 | 拖拽 / 截图键 | 再加 **`Ctrl+V` 直接粘贴** |
+| 主题 | — | **浅蓝 / 夜色 / 樱粉**，记住你的选择 |
+| 情绪 | — | 从头像**光晕颜色**看出她的心情（开心/害羞/困/生气/得意） |
+| 亲密度 | — | **Lv.1–10**，每聊 5 句升一级，本地累计 |
+| 快捷词 | — | 输入 **`/`** 挑一句就发（摸头、投喂、晚安…） |
+| 导出 | — | 一键把整段对话**复制成 Markdown** |
+| 可测试 | — | 自带**离线 harness**（假麦克风、假接口、全流程断言） |
+
+其他两套主题：
+
+| 夜色 | 樱粉 |
+|---|---|
+| ![夜色](docs/screenshot-night.png) | ![樱粉](docs/screenshot-sakura.png) |
+
+---
+
+## 安装
+
+### 一键（推荐）
+
+```powershell
+git clone https://github.com/<你的账号>/dsh-pet-chat-plus.git
+cd dsh-pet-chat-plus
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+脚本会：备份 `index.html` → 放入 `chat-panel.js` → 在 `index.html` 里挂一行 `<script>` → 重启桌宠渲染进程。
+**幂等**，重复跑不会重复插入。DSH_HOME 不在 `D:\dsh` 时用 `-DshHome "你的路径"`。
+
+### 手动
+
+1. 打开 `<DSH_HOME>\profiles\<profile>\node_modules\dsh-pet\runtime\electron-helper\`
+2. 把 `chat-panel.js` 拷进去
+3. 在 `index.html` 里 `sprite/menu.js` 那行后面加：
+   ```html
+   <script src="./chat-panel.js"></script>
+   ```
+4. 重启桌宠：关掉 DSH，或直接结束 `electron-helper\main.js` 那个进程（宿住会自动拉起）
+
+### 卸载
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+```
+
+---
+
+## 使用
+
+把鼠标移到宠物身上，按 **`L`**（或右键 → **对话**）打开。
+
+| 操作 | 作用 |
+|---|---|
+| `Enter` | 发送 |
+| `Shift + Enter` | 换行 |
+| `Esc` | 关闭窗口 |
+| 按住 `🎤` / 按住 `M` | 说话，松手出文字（可改再发） |
+| `S` | 截图送图（宠物原有的能力，仍可用） |
+| 点任意一条消息 | 复制这条 |
+| `Ctrl + V` | 直接粘贴剪贴板里的图 |
+| 输入 `/` | 弹出快捷词，`↑↓` 选，`Enter` 直接发 |
+| 生成中点「停止」 | 立刻中断 |
+| `🎨` | 换主题 |
+| `💾` | 导出 Markdown 到剪贴板 |
+| `🔊` | 朗读她的回复（开/关） |
+| `🧹` | 清空对话（3 秒内点第二下确认） |
+
+---
+
+## 它是怎么工作的
+
+只有**一个文件、零依赖、无构建**。
+
+dsh-pet 的桌面渲染端里，所有「打开对话」的入口最终都会走到同一个函数：
+
+```js
+// runtime/electron-helper/sprite/menu.js
+const m = S.mountChatDialog({ petId, baseUrl, surface: 'desktop', ... });
+```
+
+`chat-panel.js` 在加载时把它接管掉：
+
+```js
+PetShared.mountChatDialog = mountChatPanel;
+```
+
+因此**一个覆盖同时接管了「右键菜单」和「L 键」两条打开路径**，也不需要改 dsh-pet 的任何逻辑。
+
+聊天后端完全沿用 dsh-pet 自己的接口：
+
+- `GET/POST/DELETE <prefix>/chat` —— 读历史、发消息、清空
+- `POST <prefix>/voice/hear` —— 语音识别
+
+所以**不需要另配 API Key**，模型跟随 DSH 当前的默认模型（和宠物碎碎念用的是同一个）。
+
+---
+
+## 兼容性
+
+- dsh-pet `>= 0.4.0`（开发时针对 `0.4.14`）
+- DSH `0.3.x`
+- Windows / macOS / Linux —— 纯 HTML/CSS/JS，跟随 dsh-pet 的 Electron 渲染端
+
+> ⚠️ 升级或重装 dsh-pet 会覆盖 `node_modules` 里的文件，补丁随之失效。**重跑一次 `install.ps1` 即可**。
+
+---
+
+## 开发与测试
+
+```bash
+npm run check      # 语法检查
+npm test           # 用 Electron 跑离线 harness
+```
+
+先把两份文件拷进 `harness/`（`shared-core.js` 是 dsh-pet 的，不随本仓库分发）：
+
+```powershell
+Copy-Item "$env:DSH_HOME\profiles\desktop\node_modules\dsh-pet\runtime\electron-helper\shared-core.js" .\harness\
+Copy-Item .\chat-panel.js .\harness\
+```
+
+`harness/` 里用假的 `getUserMedia` / `AudioContext` / `fetch`，把整个交互跑一遍并输出断言 JSON：
+加载历史、发消息、按住说话→识别落字、换主题、导出、`/` 快捷词、失败后重试、关闭清理。
+
+当前结果（节选）：
+
+```json
+{ "hearWorked": true, "themeAfter1": "night", "themeAfter2": "sakura",
+  "slashCount": 9, "quickSent": true, "rowsGrew": true, "rootGone": true }
+```
+
+---
+
+## 已知限制
+
+- 桌面窗只能通过 `L` / 右键菜单打开，**没有全局热键**（那需要改 dsh-pet 的 `main.js`，会多一个补丁点，暂不做）。
+- 语音只做「输入」；朗读走 `🔊` + dsh-pet 的语音合成，两者是不同通道。
+- 主题、亲密度、历史都存在本地，换机器不跟随。
+- 情绪判定是本地关键词，不额外调模型——所以它会偶尔判错，但**零延迟零费用**。
+
+## Roadmap
+
+- [ ] 全局热键 `Ctrl+Shift+L`
+- [ ] 多宠物切换
+- [ ] 导出成 `.md` 文件而不是只进剪贴板
+- [ ] 英 / 日文本地化
+- [ ] 把补丁做成 dsh-pet 的正式扩展点，而不是覆盖函数（需要上游配合）
+
+## 许可证
+
+[MIT](LICENSE)
+
+本项目**不是** dsh-pet 的官方项目。补丁只改本机安装目录里的两个文件，不改上游 npm 包，也不向你收集任何数据。

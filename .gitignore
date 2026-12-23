@@ -1,0 +1,11 @@
+node_modules/
+*.log
+harness/report.json
+harness/*.png
+harness/shared-core.js
+dist/
+.DS_Store
+Thumbs.db
+*.bak
+*.original
+harness/chat-panel.js

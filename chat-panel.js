@@ -1,0 +1,1248 @@
+/**
+ * 桌宠常驻对话窗（dsh-maid-chat desktop patch）
+ *
+ * 作用：把 dsh-pet 桌面渲染端那个「点一下、说一句、关掉」的一次性对话弹窗，
+ * 换成常驻、可滚动、带历史、发完不关的聊天窗。
+ *
+ * 做法：不修改 @generated 的 shared-core.js，而是在它之后覆盖
+ * `PetShared.mountChatDialog`。菜单里的「对话」、悬停按 L 都走
+ * `showChatFromMenu()` → `S.mountChatDialog(...)`，覆盖后自动生效。
+ *
+ * 返回对象必须与宿主期望同形（menu.js / sprite.js / init.js 会调）：
+ *   { el, close(), flash(text), setImageFile(file), setEncoded(enc), startHear(), stopHear() }
+ * 且根节点必须带 `.dsh-pet-chat` —— 穿透窗口靠这个选择器收集可点击矩形
+ * （见 sprite/input.js: syncInputRegions() 的 controls 列表）。
+ */
+(function () {
+  'use strict';
+
+  var S = window.PetShared;
+  if (!S || typeof S.mountChatDialog !== 'function') {
+    console.warn('[dsh-maid-chat] 没找到 PetShared.mountChatDialog，跳过覆盖（桌宠对话保持原样）');
+    return;
+  }
+
+  var CSS_ID = 'dsh-maid-chat-css';
+  var PANEL_W = 328;
+  var PANEL_H = 436;
+  var HISTORY_ROUNDS = 40;
+  var SEND_TIMEOUT_MS = 90000;
+  var TITLE = '蓝毛小女仆';
+  var SUBTITLE = 'DeepSeek';
+
+  /* ---- 本项目的“独特功能”用到的常量 ---- */
+  var THEME_KEY = 'dsh-maid-chat/theme-v1';
+  var AFFINITY_KEY = 'dsh-maid-chat/affinity-v1';
+  var THEMES = ['light', 'night', 'sakura'];
+  var THEME_LABEL = { light: '浅蓝', night: '夜色', sakura: '樱粉' };
+  /* 斜杠快捷指令：一条消息替代一长句，点一下就发 */
+  var QUICK = [
+    { key: '摸头', emoji: '🫳', text: '来，摸摸头～' },
+    { key: '投喂', emoji: '🍰', text: '给你带了小蛋糕，张嘴～' },
+    { key: '抱抱', emoji: '🫂', text: '过来抱一下。' },
+    { key: '夸夸', emoji: '✨', text: '夸夸我今天的表现吧。' },
+    { key: '晚安', emoji: '🌙', text: '该睡觉啦，晚安。' },
+    { key: '早安', emoji: '☀️', text: '早安，今天也要加油哦。' },
+    { key: '讲故事', emoji: '📖', text: '讲个短故事哄我睡觉吧。' },
+    { key: '唱歌', emoji: '🎵', text: '唱首歌给我听。' },
+    { key: '心情', emoji: '💭', text: '你现在心情怎么样？' },
+  ];
+  var MOOD_LABEL = { calm: '安静', happy: '开心', shy: '害羞', sleepy: '困困', angry: '有点气', proud: '得意' };
+  /* 情绪判定：纯本地关键词，不额外调用模型，零延迟零成本 */
+  var MOOD_RULES = [
+    { mood: 'angry', words: ['生气', '哼', '讨厌', '不理你', '过分', '气死'] },
+    { mood: 'sleepy', words: ['困', '睡', '晚安', '哈欠', 'zzz', '迷迷糊糊'] },
+    { mood: 'shy', words: ['害羞', '脸红', '不好意思', '人家', '羞', '别、别'] },
+    { mood: 'proud', words: ['当然', '厉害', '得意', '哼哼', '才不会', '嘻嘻'] },
+    { mood: 'happy', words: ['哈哈', '开心', '高兴', '好耶', '太好了', '喜欢', '嘿嘿', '欢迎'] },
+  ];
+
+  var CSS = [
+    /* 覆盖 .dsh-pet-chat 的默认尺寸，其余外观沿用 shared-core 注入的 CHAT_CSS */
+    '.dsh-pet-chat.dsh-maid-chat{width:' + PANEL_W + 'px;max-width:none;height:' + PANEL_H + 'px;max-height:none;',
+    'overflow:hidden;border-radius:14px;box-shadow:0 18px 48px rgba(20,40,90,.28);',
+    'border:1px solid rgba(70,120,220,.22);background:linear-gradient(180deg,#fbfdff 0%,#f3f7ff 100%);',
+    /* 宠物把全局字体换成了手写体，聊天气泡要读得清楚：这里显式压回常规中文字体 */
+    'font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;',
+    'letter-spacing:0;font-weight:400}',
+
+    '.dsh-maid-head{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 11px;flex:0 0 auto;',
+    'border-bottom:1px solid rgba(70,120,220,.14);background:linear-gradient(180deg,rgba(226,238,255,.95),rgba(240,246,255,.9))}',
+    '.dsh-maid-dot{width:26px;height:26px;border-radius:50%;flex:0 0 auto;',
+    'background:radial-gradient(circle at 32% 28%,#cfe4ff 0%,#7fb4ff 45%,#3f79e0 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(0,40,110,.25),0 1px 3px rgba(30,70,160,.28)}',
+    '.dsh-maid-titlebox{display:flex;flex-direction:column;min-width:0;flex:1 1 auto}',
+    '.dsh-maid-title{font-size:14px;font-weight:600;color:#1f3358;line-height:1.25;',
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;',
+    'font-family:"ShangshouSoftCandy","Microsoft YaHei UI","Microsoft YaHei",sans-serif}',
+    '.dsh-maid-sub{font-size:11px;color:rgba(40,70,130,.55);line-height:1.2;margin-top:1px;',
+    'white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.dsh-maid-iconbtn{flex:0 0 auto;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;',
+    'border:none;border-radius:7px;background:transparent;color:rgba(30,60,120,.6);font-size:15px;line-height:1;',
+    'cursor:pointer;transition:background .15s,color .15s}',
+    '.dsh-maid-iconbtn:hover{background:rgba(60,110,200,.14);color:rgba(25,55,110,.95)}',
+    '.dsh-maid-iconbtn:disabled{opacity:.4;cursor:default}',
+
+    '.dsh-maid-list{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 10px 4px;',
+    'display:flex;flex-direction:column;gap:8px;scrollbar-width:thin;scrollbar-color:rgba(60,110,200,.28) transparent;',
+    'user-select:text}',
+    '.dsh-maid-list::-webkit-scrollbar{width:8px}',
+    '.dsh-maid-list::-webkit-scrollbar-thumb{background:rgba(60,110,200,.24);border-radius:4px;',
+    'border:2px solid transparent;background-clip:content-box}',
+    '.dsh-maid-list::-webkit-scrollbar-track{background:transparent}',
+
+    '.dsh-maid-row{display:flex;flex-direction:column;max-width:100%}',
+    '.dsh-maid-row.user{align-items:flex-end}',
+    '.dsh-maid-row.assistant{align-items:flex-start}',
+    '.dsh-maid-who{font-size:10px;color:rgba(40,70,130,.45);margin:0 4px 2px}',
+    '.dsh-maid-msg{padding:7px 10px;border-radius:11px;font-size:13.5px;line-height:1.55;',
+    'white-space:pre-wrap;overflow-wrap:anywhere;max-width:86%;box-shadow:0 1px 2px rgba(25,55,110,.08)}',
+    '.dsh-maid-row.user .dsh-maid-msg{background:linear-gradient(180deg,#4a86ee,#376fdb);color:#fff;border-bottom-right-radius:4px}',
+    '.dsh-maid-row.assistant .dsh-maid-msg{background:#fff;color:#20304d;border:1px solid rgba(70,120,220,.16);border-bottom-left-radius:4px}',
+    '.dsh-maid-row.assistant.pending .dsh-maid-msg{color:rgba(40,70,130,.6);font-style:italic}',
+
+    '.dsh-maid-empty{margin:auto;padding:18px 14px;text-align:center;font-size:12.5px;color:rgba(40,70,130,.5);line-height:1.7}',
+
+    '.dsh-maid-foot{flex:0 0 auto;border-top:1px solid rgba(70,120,220,.14);padding:8px 9px 9px;',
+    'background:linear-gradient(180deg,rgba(244,248,255,.98),rgba(236,243,255,.98))}',
+    '.dsh-maid-attach{display:none;align-items:center;gap:6px;margin-bottom:6px}',
+    '.dsh-maid-attach[data-on="1"]{display:flex}',
+    '.dsh-maid-thumb{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid rgba(70,120,220,.25)}',
+    '.dsh-maid-attach-x{border:none;background:rgba(60,110,200,.1);border-radius:6px;color:rgba(30,60,120,.7);',
+    'font-size:12px;line-height:1;padding:4px 6px;cursor:pointer}',
+    '.dsh-maid-attach-x:hover{background:rgba(60,110,200,.2)}',
+    '.dsh-maid-inputwrap{display:flex;align-items:flex-end;gap:6px;background:#fff;border-radius:11px;',
+    'border:1px solid rgba(70,120,220,.22);padding:2px 4px 2px 2px;transition:border-color .15s,box-shadow .15s}',
+    '.dsh-maid-inputwrap:focus-within{border-color:rgba(70,130,240,.62);box-shadow:0 0 0 3px rgba(70,130,240,.13)}',
+    '.dsh-maid-input{flex:1 1 auto;min-width:0;border:none;outline:none;background:transparent;resize:none;',
+    'padding:7px 8px;font-size:13.5px;line-height:1.5;color:#20304d;font-family:inherit;',
+    'max-height:104px;min-height:34px;overflow-y:auto;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere}',
+    '.dsh-maid-input::placeholder{color:rgba(40,70,130,.42)}',
+    '.dsh-maid-input:disabled{opacity:.55}',
+    '.dsh-maid-send{flex:0 0 auto;height:30px;padding:0 12px;border:none;border-radius:8px;cursor:pointer;',
+    'background:linear-gradient(180deg,#4a86ee,#3568d4);color:#fff;font-size:12.5px;font-weight:600;',
+    'transition:filter .15s,opacity .15s}',
+    '.dsh-maid-send:hover{filter:brightness(1.06)}',
+    '.dsh-maid-send:disabled{opacity:.45;cursor:default;filter:none}',
+    '.dsh-maid-tools{display:flex;align-items:center;gap:6px;margin-top:5px;min-height:14px}',
+    '.dsh-maid-err{flex:1 1 auto;font-size:11.5px;color:#d9483b;white-space:pre-wrap;overflow-wrap:anywhere}',
+    '.dsh-maid-hint{font-size:10.5px;color:rgba(40,70,130,.4);white-space:nowrap}',
+
+    /* 麦克风：默认灰，录音时红并轻微脉动，识别中禁用 */
+    '.dsh-maid-mic{flex:0 0 auto;width:32px;height:32px;margin-left:2px;display:inline-flex;align-items:center;',
+    'justify-content:center;border:none;border-radius:9px;background:rgba(70,120,220,.1);font-size:15px;line-height:1;',
+    'cursor:pointer;transition:background .15s,transform .1s;user-select:none;-webkit-user-select:none}',
+    '.dsh-maid-mic:hover{background:rgba(70,120,220,.2)}',
+    '.dsh-maid-mic[data-hear="recording"]{background:linear-gradient(180deg,#f2796b,#d9503f);box-shadow:0 0 0 3px rgba(217,80,63,.18)}',
+    '.dsh-maid-mic:disabled{opacity:.45;cursor:default}',
+    '.dsh-maid-send.stop{background:linear-gradient(180deg,#f2796b,#d9503f)}',
+
+    /* 回到最新 */
+    '.dsh-maid-pill{position:absolute;right:12px;bottom:118px;z-index:2;border:none;border-radius:999px;',
+    'padding:5px 11px;font-size:11px;color:#fff;background:rgba(60,105,200,.82);cursor:pointer;',
+    'box-shadow:0 4px 12px rgba(30,60,140,.28);display:none}',
+    '.dsh-maid-pill[data-on="1"]{display:block}',
+
+    '.dsh-maid-retry{border:none;border-radius:7px;padding:3px 9px;font-size:11px;cursor:pointer;',
+    'background:rgba(70,120,220,.14);color:#2b58b8;margin-left:auto;display:none}',
+    '.dsh-maid-retry[data-on="1"]{display:inline-block}',
+    '.dsh-maid-retry:hover{background:rgba(70,120,220,.24)}',
+
+    /* ---------------- 主题（浅蓝 / 夜色 / 樱粉） ---------------- */
+    '.dsh-maid-foot{position:relative}',
+    '.dsh-maid-chat[data-theme="night"]{background:linear-gradient(180deg,#171d29 0%,#11151f 100%);',
+    'border-color:rgba(110,150,220,.3);box-shadow:0 18px 48px rgba(0,0,0,.6)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-head{background:linear-gradient(180deg,rgba(38,48,68,.98),rgba(28,36,54,.96));',
+    'border-bottom-color:rgba(110,150,220,.22)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-title{color:#dbe6ff}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-sub,',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-who{color:rgba(190,210,245,.55)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-iconbtn{color:rgba(190,210,245,.72)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-iconbtn:hover{background:rgba(120,160,230,.18);color:#eaf1ff}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-row.assistant .dsh-maid-msg{background:#222c40;color:#e6edfb;',
+    'border-color:rgba(110,150,220,.28)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-foot{background:linear-gradient(180deg,rgba(28,36,54,.98),rgba(22,28,42,.99));',
+    'border-top-color:rgba(110,150,220,.22)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-inputwrap{background:#1b2333;border-color:rgba(110,150,220,.32)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-input{color:#e6edfb}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-input::placeholder{color:rgba(190,210,245,.38)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-empty,',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-hint{color:rgba(190,210,245,.4)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-mic{background:rgba(120,160,230,.14)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-slash{background:#1b2333;border-color:rgba(110,150,220,.35)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-slash-item{color:#cfdcf7}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-slash-item[data-sel="1"]{background:rgba(120,160,230,.2)}',
+
+    '.dsh-maid-chat[data-theme="sakura"]{background:linear-gradient(180deg,#fffbfd 0%,#ffeef5 100%);',
+    'border-color:rgba(235,120,160,.32);box-shadow:0 18px 48px rgba(160,40,80,.2)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-head{background:linear-gradient(180deg,rgba(255,226,238,.98),rgba(255,240,246,.96));',
+    'border-bottom-color:rgba(235,120,160,.24)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-title{color:#7a2c47}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-sub,',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-who{color:rgba(150,70,100,.6)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-dot{background:radial-gradient(circle at 32% 28%,#ffd9e6 0%,#f79ec0 45%,#e2598c 100%)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-row.user .dsh-maid-msg{background:linear-gradient(180deg,#f58bb2,#e5668f)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-send{background:linear-gradient(180deg,#f58bb2,#e5668f)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-mic{background:rgba(235,120,160,.14)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-foot{background:linear-gradient(180deg,rgba(255,240,246,.98),rgba(255,232,242,.99));',
+    'border-top-color:rgba(235,120,160,.24)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-inputwrap{border-color:rgba(235,120,160,.34)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-inputwrap:focus-within{border-color:rgba(235,110,155,.7);box-shadow:0 0 0 3px rgba(235,120,160,.16)}',
+
+    /* ---------------- 情绪：只改头像光晕，不动布局 ---------------- */
+    '.dsh-maid-dot{transition:background .45s,box-shadow .45s}',
+    '.dsh-maid-dot[data-mood="happy"]{background:radial-gradient(circle at 32% 28%,#ffe9b0 0%,#ffc44d 45%,#f29915 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(120,70,0,.25),0 0 0 3px rgba(255,190,60,.24)}',
+    '.dsh-maid-dot[data-mood="shy"]{background:radial-gradient(circle at 32% 28%,#ffd7e5 0%,#ff9dbd 45%,#e9618f 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(130,30,70,.22),0 0 0 3px rgba(255,140,180,.22)}',
+    '.dsh-maid-dot[data-mood="sleepy"]{background:radial-gradient(circle at 32% 28%,#d8dcf5 0%,#9aa6d8 45%,#5f6c9e 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(30,40,90,.25),0 0 0 3px rgba(120,140,200,.2)}',
+    '.dsh-maid-dot[data-mood="angry"]{background:radial-gradient(circle at 32% 28%,#ffcfc4 0%,#f57a63 45%,#cf3b22 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(120,20,0,.3),0 0 0 3px rgba(230,90,60,.24)}',
+    '.dsh-maid-dot[data-mood="proud"]{background:radial-gradient(circle at 32% 28%,#d9ffe9 0%,#69dd9e 45%,#22a86a 100%);',
+    'box-shadow:inset 0 -2px 4px rgba(0,80,40,.25),0 0 0 3px rgba(60,200,140,.22)}',
+
+    /* ---------------- 斜杠快捷指令浮层 ---------------- */
+    '.dsh-maid-slash{position:absolute;left:9px;right:9px;bottom:100%;margin-bottom:6px;z-index:5;display:none;',
+    'flex-direction:column;gap:1px;background:#fff;border:1px solid rgba(70,120,220,.25);border-radius:11px;',
+    'box-shadow:0 14px 32px rgba(25,55,110,.22);padding:4px;max-height:180px;overflow-y:auto}',
+    '.dsh-maid-slash[data-on="1"]{display:flex}',
+    '.dsh-maid-slash-item{display:flex;align-items:center;gap:7px;border:none;background:transparent;',
+    'text-align:left;padding:6px 8px;border-radius:7px;font-size:12.5px;color:#25385c;cursor:pointer;',
+    'font-family:inherit;line-height:1.3}',
+    '.dsh-maid-slash-item[data-sel="1"]{background:rgba(70,120,220,.16)}',
+    '.dsh-maid-slash-item:hover{background:rgba(70,120,220,.1)}',
+    '.dsh-maid-slash-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.dsh-maid-slash-key{flex:0 0 auto;font-size:10.5px;color:rgba(40,70,130,.45)}',
+  ].join('\n');
+
+  /* ---------------- 录音与识别 ---------------- */
+  /* 参数与 dsh-pet 的 src/shared/hear.ts 完全一致：16k 单声道 PCM16 包成 WAV，base64 走 POST /voice/hear */
+  var HEAR_SAMPLE_RATE = 16000;
+  var BLOCK_SAMPLES = 1024;
+  var TAIL_SETTLE_MS = 80;
+  var HEAR_TIMEOUT_MS = 40000;
+  var MAX_RECORD_MS = 200000;
+  var MIN_RECORD_MS = 300;
+  var SILENCE_PEAK = 0.002;
+
+  function canRecord() {
+    return typeof navigator !== 'undefined' && !!navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof window.AudioContext === 'function';
+  }
+
+  function floatToPcm16(samples) {
+    var out = new Int16Array(samples.length);
+    for (var i = 0; i < samples.length; i++) {
+      var v = samples[i] < -1 ? -1 : samples[i] > 1 ? 1 : samples[i];
+      out[i] = v < 0 ? v * 32768 : v * 32767;
+    }
+    return out;
+  }
+
+  function peakOf(pcm) {
+    var peak = 0;
+    for (var i = 0; i < pcm.length; i++) {
+      var v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+      if (v > peak) peak = v;
+    }
+    return peak / 32768;
+  }
+
+  function encodeWave(pcm, sampleRate) {
+    var rate = sampleRate || HEAR_SAMPLE_RATE;
+    var dataBytes = pcm.length * 2;
+    var bytes = new Uint8Array(44 + dataBytes);
+    var view = new DataView(bytes.buffer);
+    function ascii(offset, text) {
+      for (var i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+    }
+    ascii(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    ascii(36, 'data');
+    view.setUint32(40, dataBytes, true);
+    for (var k = 0; k < pcm.length; k++) view.setInt16(44 + k * 2, pcm[k], true);
+    return bytes;
+  }
+
+  function toBase64(bytes) {
+    var CHUNK = 8192;
+    var binary = '';
+    for (var offset = 0; offset < bytes.length; offset += CHUNK) {
+      var end = Math.min(offset + CHUNK, bytes.length);
+      for (var i = offset; i < end; i++) binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  /** 识别地址由对话地址推导：`.../chat` → `.../voice/hear`。 */
+  function hearUrlOf(baseUrl) {
+    return String(baseUrl).replace(/\/chat$/, '') + '/voice/hear';
+  }
+
+  async function hearAudio(url, audio) {
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ audio: audio }),
+        signal: AbortSignal.timeout(HEAR_TIMEOUT_MS)
+      });
+      var raw = await res.json().catch(function () { return null; });
+      if (!raw || typeof raw !== 'object') return { ok: false, reason: 'network', message: '识别响应不是 JSON' };
+      if (raw.ok === true && typeof raw.text === 'string') return { ok: true, text: raw.text };
+      return {
+        ok: false,
+        reason: raw.reason === 'unsupported' || raw.reason === 'bad-request' ? raw.reason : 'generate-error',
+        message: typeof raw.message === 'string' ? raw.message : ''
+      };
+    } catch (e) {
+      return { ok: false, reason: 'network', message: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  async function startRecording() {
+    var stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+    var ctx = new AudioContext({ sampleRate: HEAR_SAMPLE_RATE });
+    var source = ctx.createMediaStreamSource(stream);
+    var processor = ctx.createScriptProcessor(BLOCK_SAMPLES, 1, 1);
+    var chunks = [];
+    var maxSamples = Math.floor(MAX_RECORD_MS / 1000 * HEAR_SAMPLE_RATE);
+    var frames = 0;
+    var closed = false;
+    processor.onaudioprocess = function (event) {
+      if (frames >= maxSamples) return;
+      var samples = event.inputBuffer.getChannelData(0);
+      var room = maxSamples - frames;
+      var take = samples.length > room ? samples.subarray(0, room) : samples;
+      chunks.push(new Float32Array(take));
+      frames += take.length;
+    };
+    source.connect(processor);
+    processor.connect(ctx.destination);
+    await ctx.resume();
+    var teardown = function () {
+      if (closed) return;
+      closed = true;
+      processor.onaudioprocess = null;
+      try { source.disconnect(); processor.disconnect(); } catch (e) { /* ignore */ }
+      var tracks = stream.getTracks();
+      for (var i = 0; i < tracks.length; i++) tracks[i].stop();
+      try { ctx.close(); } catch (e) { /* ignore */ }
+    };
+    return {
+      elapsedMs: function () { return frames / HEAR_SAMPLE_RATE * 1000; },
+      stop: async function () {
+        await new Promise(function (r) { setTimeout(r, TAIL_SETTLE_MS); });
+        teardown();
+        if (frames === 0) return null;
+        var all = new Float32Array(frames);
+        var offset = 0;
+        for (var i = 0; i < chunks.length; i++) {
+          all.set(chunks[i], offset);
+          offset += chunks[i].length;
+        }
+        var pcm = floatToPcm16(all);
+        return { wave: encodeWave(pcm), peak: peakOf(pcm) };
+      },
+      cancel: teardown
+    };
+  }
+
+  function ensureCss() {
+    if (document.getElementById(CSS_ID)) return;
+    var style = document.createElement('style');
+    style.id = CSS_ID;
+    var base = '';
+    if (typeof S.CHAT_CSS === 'string') base = S.CHAT_CSS;
+    else if (S.CHAT_CSS && typeof S.CHAT_CSS.join === 'function') base = S.CHAT_CSS.join('\n');
+    style.textContent = base + '\n' + CSS;
+    document.head.appendChild(style);
+  }
+
+  function node(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  /* ---------------- 本地偏好（主题 / 亲密度），失败一律静默降级 ---------------- */
+  function readPrefs(key, fallback) {
+    try {
+      var raw = window.localStorage.getItem(key);
+      if (!raw) return fallback;
+      var value = JSON.parse(raw);
+      return value === null || value === undefined ? fallback : value;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function writePrefs(key, value) {
+    try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 无痕模式忽略 */ }
+  }
+
+  /* 情绪判定：给每条关键词打分，取最高分；都命中不了就 calm */
+  function detectMood(text) {
+    var s = String(text || '');
+    if (!s) return 'calm';
+    var best = 'calm';
+    var bestScore = 0;
+    for (var i = 0; i < MOOD_RULES.length; i++) {
+      var rule = MOOD_RULES[i];
+      var score = 0;
+      for (var k = 0; k < rule.words.length; k++) {
+        if (s.indexOf(rule.words[k]) >= 0) score += 1;
+      }
+      if (score > bestScore) { bestScore = score; best = rule.mood; }
+    }
+    return bestScore > 0 ? best : 'calm';
+  }
+
+  function mountChatPanel(opts) {
+    ensureCss();
+    opts = opts || {};
+    var petId = String(opts.petId || 'main');
+    var surface = String(opts.surface || 'desktop');
+    var baseUrl = String(opts.baseUrl || '');
+    var query = '?pet=' + encodeURIComponent(petId) + '&surface=' + encodeURIComponent(surface);
+    var chatUrl = baseUrl + query;
+    var hearUrl = typeof opts.hearUrl === 'string' && opts.hearUrl ? opts.hearUrl : hearUrlOf(baseUrl);
+
+    var closed = false;
+    var sending = false;
+    var loading = false;
+    var attachment = null;
+    var items = [];
+    var controller = null;
+    var lastFailed = null;
+    var speakOn = false;
+    var theme = readPrefs(THEME_KEY, 'light');
+    if (THEMES.indexOf(theme) < 0) theme = 'light';
+    var affinity = Number(readPrefs(AFFINITY_KEY, 0));
+    if (!isFinite(affinity) || affinity < 0) affinity = 0;
+    var mood = 'calm';
+    var slashOpen = false;
+    var slashSel = 0;
+    var slashPool = [];
+
+    var HINT_TEXT = 'Enter 发送 · Shift+Enter 换行 · 按住 🎤 · / 快捷词';
+
+    /* ---------------- DOM ---------------- */
+    var root = node('div', 'dsh-pet-chat dsh-maid-chat');
+    root.id = 'dsh-maid-chat-root';
+
+    var head = node('div', 'dsh-maid-head');
+    var dot = node('div', 'dsh-maid-dot');
+    var titleBox = node('div', 'dsh-maid-titlebox');
+    var titleEl = node('div', 'dsh-maid-title', TITLE);
+    var subEl = node('div', 'dsh-maid-sub', SUBTITLE);
+    titleBox.appendChild(titleEl);
+    titleBox.appendChild(subEl);
+    var clearBtn = node('button', 'dsh-maid-iconbtn', '🧹');
+    clearBtn.type = 'button';
+    clearBtn.title = '清空对话记忆';
+    var speakBtn = node('button', 'dsh-maid-iconbtn', '🔊');
+    speakBtn.type = 'button';
+    speakBtn.title = '朗读她的回复（开/关）';
+    var themeBtn = node('button', 'dsh-maid-iconbtn', '🎨');
+    themeBtn.type = 'button';
+    themeBtn.title = '换主题（浅蓝 / 夜色 / 樱粉）';
+    var exportBtn = node('button', 'dsh-maid-iconbtn', '💾');
+    exportBtn.type = 'button';
+    exportBtn.title = '把整段对话导出成 Markdown 复制走';
+    var closeBtn = node('button', 'dsh-maid-iconbtn', '×');
+    closeBtn.type = 'button';
+    closeBtn.title = '关闭（Esc）';
+    head.appendChild(dot);
+    head.appendChild(titleBox);
+    head.appendChild(speakBtn);
+    head.appendChild(themeBtn);
+    head.appendChild(exportBtn);
+    head.appendChild(clearBtn);
+    head.appendChild(closeBtn);
+
+    var list = node('div', 'dsh-maid-list');
+
+    var foot = node('div', 'dsh-maid-foot');
+    var attachBar = node('div', 'dsh-maid-attach');
+    var thumb = node('img', 'dsh-maid-thumb');
+    var attachX = node('button', 'dsh-maid-attach-x', '移除图片');
+    attachX.type = 'button';
+    attachBar.appendChild(thumb);
+    attachBar.appendChild(attachX);
+
+    var inputWrap = node('div', 'dsh-maid-inputwrap');
+    var micBtn = node('button', 'dsh-maid-mic', '🎤');
+    micBtn.type = 'button';
+    micBtn.title = '按住说话（不松手就一直录）';
+    var input = node('textarea', 'dsh-maid-input');
+    input.placeholder = '和小女仆说点什么…';
+    input.rows = 1;
+    var sendBtn = node('button', 'dsh-maid-send', '发送');
+    sendBtn.type = 'button';
+    inputWrap.appendChild(micBtn);
+    inputWrap.appendChild(input);
+    inputWrap.appendChild(sendBtn);
+
+    var tools = node('div', 'dsh-maid-tools');
+    var errEl = node('div', 'dsh-maid-err');
+    var retryBtn = node('button', 'dsh-maid-retry', '重试这条');
+    retryBtn.type = 'button';
+    var hintEl = node('div', 'dsh-maid-hint', HINT_TEXT);
+    tools.appendChild(retryBtn);
+    tools.appendChild(errEl);
+    tools.appendChild(hintEl);
+
+    foot.appendChild(attachBar);
+    foot.appendChild(inputWrap);
+    foot.appendChild(tools);
+
+    var pill = node('button', 'dsh-maid-pill', '↓ 最新');
+    pill.type = 'button';
+
+    /* 斜杠快捷指令浮层：贴在输入框上方 */
+    var slashBox = node('div', 'dsh-maid-slash');
+    foot.appendChild(slashBox);
+
+    root.appendChild(head);
+    root.appendChild(list);
+    root.appendChild(foot);
+    root.appendChild(pill);
+    document.body.appendChild(root);
+
+    /* ---------------- 布局 ---------------- */
+    function place() {
+      if (closed) return;
+      var anchor = typeof opts.getAnchor === 'function' ? opts.getAnchor() : null;
+      if (!anchor || !isFinite(anchor.x) || !isFinite(anchor.y)) anchor = { x: 8, y: 8 };
+      var w = root.offsetWidth || PANEL_W;
+      var h = root.offsetHeight || PANEL_H;
+      var vw = window.innerWidth;
+      var vh = window.innerHeight;
+      var c = typeof opts.clamp === 'function' ? opts.clamp() : null;
+      var bx = 4, by = 4, bw = vw - 8, bh = vh - 8;
+      if (c && [c.x, c.y, c.w, c.h].every(function (v) { return Number.isFinite(v); })) {
+        bx = Math.max(0, c.x) + 4;
+        by = Math.max(0, c.y) + 4;
+        bw = Math.min(vw, c.x + c.w) - bx;
+        bh = Math.min(vh, c.y + c.h) - by;
+        if (bw < 120 || bh < 160) { bx = 4; by = 4; bw = vw - 8; bh = vh - 8; }
+      }
+      var x = Math.max(bx, Math.min(anchor.x, bx + bw - w));
+      var y = Math.max(by, Math.min(anchor.y, by + bh - h));
+      root.style.left = x + 'px';
+      root.style.top = y + 'px';
+      root.style.width = Math.min(PANEL_W, bw) + 'px';
+      root.style.height = Math.min(PANEL_H, bh) + 'px';
+      if (typeof opts.onPlace === 'function') {
+        try { opts.onPlace(); } catch (e) { console.warn('[dsh-maid-chat] onPlace 失败', e); }
+      }
+    }
+
+    /* ---------------- 渲染 ---------------- */
+    function atBottom() {
+      return list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+    }
+
+    function scrollToBottom() {
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function timeLabel(ts) {
+      if (ts === undefined || ts === null || ts === '') return '';
+      var ms = typeof ts === 'number' ? (ts < 1e12 ? ts * 1000 : ts) : Date.parse(String(ts));
+      if (!isFinite(ms)) return '';
+      var d = new Date(ms);
+      var h = String(d.getHours());
+      var mm = String(d.getMinutes());
+      return (h.length < 2 ? '0' + h : h) + ':' + (mm.length < 2 ? '0' + mm : mm);
+    }
+
+    function updatePill() {
+      var far = list.scrollHeight - list.scrollTop - list.clientHeight > 90;
+      if (far) pill.setAttribute('data-on', '1');
+      else pill.removeAttribute('data-on');
+    }
+
+    /* ---------------- 情绪 / 亲密度 ---------------- */
+    function levelOf(points) {
+      return Math.min(10, Math.floor(points / 5) + 1);
+    }
+
+    function lastAssistantText() {
+      for (var i = items.length - 1; i >= 0; i--) {
+        if (items[i].role === 'assistant' && items[i].content) return items[i].content;
+      }
+      return '';
+    }
+
+    function updateMood() {
+      mood = detectMood(lastAssistantText());
+      if (mood === 'calm') dot.removeAttribute('data-mood');
+      else dot.setAttribute('data-mood', mood);
+      var lv = levelOf(affinity);
+      subEl.textContent = SUBTITLE + ' · Lv.' + lv + ' ' + (MOOD_LABEL[mood] || '');
+    }
+
+    function bumpAffinity() {
+      var before = levelOf(affinity);
+      affinity += 1;
+      writePrefs(AFFINITY_KEY, affinity);
+      var after = levelOf(affinity);
+      if (after > before) flash('亲密度升到 Lv.' + after + ' 了～');
+    }
+
+    /* ---------------- 主题 ---------------- */
+    function applyTheme() {
+      if (theme === 'light') root.removeAttribute('data-theme');
+      else root.setAttribute('data-theme', theme);
+      themeBtn.title = '换主题（当前：' + (THEME_LABEL[theme] || theme) + '）';
+    }
+
+    function cycleTheme() {
+      var at = THEMES.indexOf(theme);
+      theme = THEMES[(at + 1) % THEMES.length];
+      writePrefs(THEME_KEY, theme);
+      applyTheme();
+      flash('主题换成「' + (THEME_LABEL[theme] || theme) + '」');
+    }
+
+    /* ---------------- 导出 Markdown ---------------- */
+    function buildMarkdown() {
+      var lines = ['# 与' + TITLE + '的对话', '', '> 导出于 ' + new Date().toLocaleString(), ''];
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (!it || !it.content) continue;
+        var who = it.role === 'user' ? '我' : TITLE;
+        var when = timeLabel(it.ts);
+        lines.push('**' + who + '**' + (when ? '（' + when + '）' : '') + '：' + it.content);
+        lines.push('');
+      }
+      return lines.join('\n');
+    }
+
+    function exportChat() {
+      if (items.length === 0) { flash('还没有内容可以导出'); return; }
+      copyText(buildMarkdown());
+      flash('已复制 Markdown（' + items.length + ' 条）');
+    }
+
+    /* ---------------- 斜杠快捷指令 ---------------- */
+    function paintSlash() {
+      slashBox.textContent = '';
+      for (var i = 0; i < slashPool.length; i++) {
+        var item = slashPool[i];
+        var btn = node('button', 'dsh-maid-slash-item');
+        btn.type = 'button';
+        if (i === slashSel) btn.setAttribute('data-sel', '1');
+        btn.appendChild(node('span', '', item.emoji));
+        btn.appendChild(node('span', 'dsh-maid-slash-text', item.text));
+        btn.appendChild(node('span', 'dsh-maid-slash-key', '/' + item.key));
+        (function (captured) {
+          btn.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            runQuick(captured);
+          });
+        })(item);
+        slashBox.appendChild(btn);
+      }
+      if (slashOpen) slashBox.setAttribute('data-on', '1');
+      else slashBox.removeAttribute('data-on');
+    }
+
+    function closeSlash() {
+      if (!slashOpen) return;
+      slashOpen = false;
+      slashBox.removeAttribute('data-on');
+    }
+
+    function syncSlash() {
+      var value = input.value;
+      if (value.charAt(0) !== '/') { closeSlash(); return; }
+      var q = value.slice(1).trim().toLowerCase();
+      var hit = [];
+      for (var i = 0; i < QUICK.length; i++) {
+        var it = QUICK[i];
+        var hay = (it.key + ' ' + it.text).toLowerCase();
+        if (!q || hay.indexOf(q) >= 0) hit.push(it);
+      }
+      if (hit.length === 0) { closeSlash(); return; }
+      var keep = slashPool[slashSel];
+      slashPool = hit;
+      slashSel = 0;
+      if (keep) {
+        var again = hit.indexOf(keep);
+        if (again >= 0) slashSel = again;
+      }
+      slashOpen = true;
+      paintSlash();
+    }
+
+    function moveSlash(delta) {
+      if (!slashOpen || slashPool.length === 0) return;
+      slashSel = (slashSel + delta + slashPool.length) % slashPool.length;
+      paintSlash();
+    }
+
+    function runQuick(item) {
+      if (!item) return;
+      closeSlash();
+      input.value = item.text;
+      autosize();
+      void send();
+    }
+
+    function rowOf(item, pending) {
+      var row = node('div', 'dsh-maid-row ' + (item.role === 'user' ? 'user' : 'assistant') + (pending ? ' pending' : ''));
+      var who = item.role === 'user' ? '我' : TITLE;
+      var when = timeLabel(item.ts);
+      row.appendChild(node('div', 'dsh-maid-who', when ? who + ' · ' + when : who));
+      var msg = node('div', 'dsh-maid-msg', item.content);
+      msg.title = '点击复制这条';
+      if (pending && item.content === '') msg.textContent = '正在想…';
+      row.appendChild(msg);
+      if (item.image) {
+        var im = node('img', 'dsh-maid-thumb');
+        im.src = item.image;
+        im.style.marginTop = '4px';
+        msg.appendChild(im);
+      }
+      return row;
+    }
+
+    function render() {
+      var stick = atBottom() || items.length <= 2;
+      list.textContent = '';
+      if (items.length === 0) {
+        var empty = node('div', 'dsh-maid-empty');
+        empty.textContent = loading ? '正在读取对话记录…' : '还没有聊过天。说点什么吧～';
+        list.appendChild(empty);
+      } else {
+        for (var i = 0; i < items.length; i++) list.appendChild(rowOf(items[i], false));
+      }
+      if (stick) scrollToBottom();
+      updatePill();
+      updateMood();
+    }
+
+    function setBusy(flag) {
+      sending = flag;
+      clearBtn.disabled = flag;
+      sendBtn.textContent = flag ? '停止' : '发送';
+      if (flag) sendBtn.classList.add('stop');
+      else sendBtn.classList.remove('stop');
+      paintMic();
+    }
+
+    function flash(text) {
+      errEl.textContent = String(text || '');
+      if (flashTimer) clearTimeout(flashTimer);
+      flashTimer = setTimeout(function () {
+        flashTimer = null;
+        if (errEl.textContent === String(text || '')) errEl.textContent = '';
+      }, 4000);
+    }
+    var flashTimer = null;
+
+    /* ---------------- 图片 ---------------- */
+    function setAttachment(next) {
+      attachment = next || null;
+      if (attachment) {
+        thumb.src = attachment.previewUrl || ('data:' + attachment.mediaType + ';base64,' + attachment.data);
+        attachBar.setAttribute('data-on', '1');
+      } else {
+        thumb.removeAttribute('src');
+        attachBar.setAttribute('data-on', '0');
+      }
+      place();
+    }
+
+    function setEncoded(enc) {
+      if (!enc || typeof enc.data !== 'string') return;
+      setAttachment({
+        mediaType: enc.mediaType || 'image/jpeg',
+        data: enc.data,
+        previewUrl: enc.previewUrl
+      });
+    }
+
+    function setImageFile(file) {
+      if (!file) return Promise.resolve();
+      return new Promise(function (resolve) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          var url = String(reader.result || '');
+          var comma = url.indexOf(',');
+          if (comma < 0) { flash('图片读取失败'); resolve(); return; }
+          var mediaType = (url.slice(5, comma) || 'image/png').replace(/;.*$/, '');
+          setAttachment({ mediaType: mediaType, data: url.slice(comma + 1), previewUrl: url });
+          resolve();
+        };
+        reader.onerror = function () { flash('图片读取失败'); resolve(); };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    attachX.addEventListener('click', function () { setAttachment(null); });
+
+    /* ---------------- 麦克风 ---------------- */
+    var hearState = 'idle';
+    var recorder = null;
+    var hearTimer = 0;
+    var releasedEarly = false;
+
+    function paintMic() {
+      if (hearState === 'starting' || hearState === 'recording') micBtn.setAttribute('data-hear', 'recording');
+      else micBtn.removeAttribute('data-hear');
+      micBtn.disabled = hearState === 'transcribing';
+      micBtn.title = hearState === 'recording'
+        ? '松开结束'
+        : hearState === 'transcribing'
+          ? '识别中…'
+          : '按住说话（也可以按住 M）';
+    }
+
+    function describeHearFailure(outcome) {
+      if (outcome.reason === 'unsupported') return '这个宿主没开语音识别';
+      if (outcome.reason === 'bad-request') return '音频没通过宿主校验';
+      if (outcome.reason === 'network') return '识别请求失败：' + (outcome.message || '网络错误');
+      return '识别失败：' + (outcome.message || '未知原因');
+    }
+
+    /** 把识别结果接在光标处（替换当前选区），并把焦点交回输入框。 */
+    function insertText(text) {
+      var from = input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart;
+      var to = input.selectionEnd === null || input.selectionEnd === undefined ? from : input.selectionEnd;
+      input.value = input.value.slice(0, from) + text + input.value.slice(to);
+      var caret = from + text.length;
+      try { input.setSelectionRange(caret, caret); } catch (e) { /* ignore */ }
+      autosize();
+      input.focus();
+    }
+
+    async function hearStop() {
+      var current = recorder;
+      if (!current) return;
+      recorder = null;
+      clearInterval(hearTimer);
+      if (current.elapsedMs() < MIN_RECORD_MS) {
+        current.cancel();
+        hearState = 'idle';
+        paintMic();
+        hintEl.textContent = HINT_TEXT;
+        return;
+      }
+      hearState = 'transcribing';
+      paintMic();
+      hintEl.textContent = '识别中…';
+      try {
+        var clip = await current.stop();
+        if (clip === null) { flash('没录到声音'); return; }
+        if (clip.peak < SILENCE_PEAK) { flash('没听到声音，检查一下麦克风'); return; }
+        if (closed || !root.isConnected) return;
+        var outcome = await hearAudio(hearUrl, toBase64(clip.wave));
+        if (closed || !root.isConnected) return;
+        if (!outcome.ok) { flash(describeHearFailure(outcome)); return; }
+        var said = String(outcome.text || '').trim();
+        if (said === '') { flash('没听清，再说一次'); return; }
+        insertText(said);
+      } catch (e) {
+        flash('录音出错：' + (e && e.message ? e.message : String(e)));
+      } finally {
+        hearState = 'idle';
+        paintMic();
+        if (!closed) hintEl.textContent = HINT_TEXT;
+      }
+    }
+
+    async function hearStart() {
+      if (hearState !== 'idle' || closed) return;
+      if (!canRecord()) { flash('这台机器没有可用的麦克风'); return; }
+      if (hearUrl === '') { flash('这个入口没有接上识别地址'); return; }
+      hearState = 'starting';
+      releasedEarly = false;
+      paintMic();
+      hintEl.textContent = '正在打开麦克风…';
+      try {
+        recorder = await startRecording();
+      } catch (e) {
+        hearState = 'idle';
+        paintMic();
+        hintEl.textContent = HINT_TEXT;
+        flash('打不开麦克风：' + (e && e.message ? e.message : String(e)));
+        return;
+      }
+      if (releasedEarly) { void hearStop(); return; }
+      if (closed) { try { recorder.cancel(); } catch (e) { /* ignore */ } recorder = null; hearState = 'idle'; return; }
+      hearState = 'recording';
+      paintMic();
+      hearTimer = setInterval(function () {
+        var rec = recorder;
+        if (!rec) return;
+        if (rec.elapsedMs() >= MAX_RECORD_MS) { void hearStop(); return; }
+        var total = Math.floor(rec.elapsedMs() / 1000);
+        var sec = String(total % 60);
+        hintEl.textContent = '录音中 ' + Math.floor(total / 60) + ':' + (sec.length < 2 ? '0' + sec : sec) + ' · 松开结束';
+      }, 200);
+    }
+
+    micBtn.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      try { micBtn.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      void hearStart();
+    });
+    function onMicRelease() {
+      if (hearState === 'starting') { releasedEarly = true; return; }
+      if (hearState === 'recording') void hearStop();
+    }
+    micBtn.addEventListener('pointerup', onMicRelease);
+    micBtn.addEventListener('pointercancel', onMicRelease);
+
+    /* ---------------- 朗读 ---------------- */
+    function speakReply(text) {
+      if (!speakOn || !text) return;
+      try {
+        if (S && typeof S.speakNotice === 'function') S.speakNotice(text);
+      } catch (e) {
+        console.warn('[dsh-maid-chat] 朗读失败', e);
+      }
+    }
+    speakBtn.addEventListener('click', function () {
+      speakOn = !speakOn;
+      if (speakOn) speakBtn.setAttribute('data-on', '1');
+      else speakBtn.removeAttribute('data-on');
+      flash(speakOn ? '已开启朗读' : '已关闭朗读');
+    });
+
+    /* ---------------- 复制 / 重试 / 回到底部 ---------------- */
+    function copyText(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { flash('已复制'); }, fallback);
+          return;
+        }
+      } catch (e) { /* ignore */ }
+      fallback();
+      function fallback() {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+          flash('已复制');
+        } catch (e) {
+          flash('复制失败');
+        }
+      }
+    }
+
+    list.addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== list && !(el.classList && el.classList.contains('dsh-maid-msg'))) el = el.parentNode;
+      if (!el || el === list) return;
+      copyText(String(el.textContent || ''));
+    });
+
+    retryBtn.addEventListener('click', function () {
+      if (!lastFailed || sending) return;
+      var failed = lastFailed;
+      lastFailed = null;
+      retryBtn.removeAttribute('data-on');
+      input.value = failed.text;
+      autosize();
+      if (failed.att) setAttachment(failed.att);
+      void send();
+    });
+
+    pill.addEventListener('click', function () { scrollToBottom(); updatePill(); });
+    list.addEventListener('scroll', updatePill);
+
+    /* 粘贴图片：记事本里 Ctrl+V 的图直接变成待发送附件 */
+    root.addEventListener('paste', function (e) {
+      if (closed) return;
+      var dt = e.clipboardData;
+      if (!dt) return;
+      var list0 = dt.items || [];
+      for (var i = 0; i < list0.length; i++) {
+        var it = list0[i];
+        if (it && typeof it.type === 'string' && it.type.indexOf('image/') === 0) {
+          var file = it.getAsFile ? it.getAsFile() : null;
+          if (file) {
+            e.preventDefault();
+            void setImageFile(file);
+            return;
+          }
+        }
+      }
+    });
+
+    /* ---------------- 网络 ---------------- */
+    function normHistory(raw) {
+      var out = [];
+      if (!raw || !Array.isArray(raw.messages)) return out;
+      for (var i = 0; i < raw.messages.length; i++) {
+        var m = raw.messages[i];
+        if (!m || typeof m.content !== 'string') continue;
+        out.push({
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: m.content,
+          ts: m.ts
+        });
+      }
+      return out;
+    }
+
+    async function loadHistory() {
+      loading = true;
+      render();
+      try {
+        var res = await fetch(chatUrl + '&rounds=' + HISTORY_ROUNDS, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000)
+        });
+        var raw = await res.json().catch(function () { return null; });
+        if (raw && raw.ok === true) {
+          items = normHistory(raw);
+        } else if (raw && raw.message) {
+          flash('读取历史失败：' + raw.message);
+        }
+      } catch (e) {
+        /* 首次没历史、或桥接还没就绪：静默，直接从空列表开始 */
+        console.info('[dsh-maid-chat] 读取历史失败（忽略）', e && e.message ? e.message : e);
+      } finally {
+        loading = false;
+        render();
+        scrollToBottom();
+        place();
+      }
+    }
+
+    async function send() {
+      if (closed || sending) return;
+      var text = input.value.trim();
+      if (!text && !attachment) return;
+      if (!text && attachment) text = '看看这个';
+      errEl.textContent = '';
+      var att = attachment;
+
+      items.push({ role: 'user', content: text, ts: Date.now() });
+      var placeholder = { role: 'assistant', content: '' };
+      items.push(placeholder);
+      input.value = '';
+      autosize();
+      setAttachment(null);
+      render();
+      scrollToBottom();
+      setBusy(true);
+
+      var body = { text: text };
+      if (att) body.attachment = { mediaType: att.mediaType, data: att.data };
+      controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var mySignal = controller ? controller.signal : AbortSignal.timeout(SEND_TIMEOUT_MS);
+
+      try {
+        var res = await fetch(chatUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: mySignal
+        });
+        var raw = await res.json().catch(function () { return null; });
+        if (!raw || typeof raw !== 'object') throw new Error('对话响应非法');
+        if (raw.ok !== true) {
+          items.pop();
+          items.pop();
+          lastFailed = { text: text, att: att };
+          retryBtn.setAttribute('data-on', '1');
+          render();
+          flash('对话失败：' + (raw.message || raw.reason || '未知原因'));
+        } else {
+          placeholder.content = typeof raw.text === 'string' ? raw.text : '';
+          if (placeholder.content === '') placeholder.content = '（她没有说话）';
+          placeholder.ts = Date.now();
+          lastFailed = null;
+          retryBtn.removeAttribute('data-on');
+          bumpAffinity();
+          render();
+          scrollToBottom();
+          speakReply(placeholder.content);
+          if (typeof opts.onSent === 'function') {
+            try { opts.onSent(); } catch (e) { console.warn('[dsh-maid-chat] onSent 失败', e); }
+          }
+        }
+      } catch (e) {
+        var aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.name || '') + String(e.message || '')));
+        items.pop();
+        if (aborted) {
+          items.push({ role: 'assistant', content: '（已停下，等你接着说）', ts: Date.now() });
+          render();
+          scrollToBottom();
+          flash('已停止等待回复');
+        } else {
+          items.pop();
+          lastFailed = { text: text, att: att };
+          retryBtn.setAttribute('data-on', '1');
+          render();
+          flash('对话异常：' + (e && e.message ? e.message : String(e)));
+        }
+      } finally {
+        controller = null;
+        setBusy(false);
+        place();
+        if (!closed) input.focus();
+      }
+    }
+
+    async function clearAll() {
+      if (sending) return;
+      try {
+        var res = await fetch(chatUrl, { method: 'DELETE', signal: AbortSignal.timeout(15000) });
+        var raw = await res.json().catch(function () { return null; });
+        if (raw && raw.ok === true) {
+          items = [];
+          render();
+          flash('已清空');
+        } else {
+          flash('清空失败：' + ((raw && raw.message) || '未知原因'));
+        }
+      } catch (e) {
+        flash('清空异常：' + (e && e.message ? e.message : String(e)));
+      }
+    }
+
+    /* 清空要连点两次确认（不用 window.confirm：置顶透明窗里模态框容易挡在后面） */
+    var clearArmedAt = 0;
+    function onClearClick() {
+      var now = Date.now();
+      if (now - clearArmedAt > 3000) {
+        clearArmedAt = now;
+        flash('再点一次 🧹 确认清空');
+        return;
+      }
+      clearArmedAt = 0;
+      void clearAll();
+    }
+
+    /* ---------------- 输入 ---------------- */
+    function autosize() {
+      input.style.height = 'auto';
+      input.style.height = Math.min(104, input.scrollHeight) + 'px';
+    }
+
+    var composing = false;
+    input.addEventListener('compositionstart', function () { composing = true; });
+    input.addEventListener('compositionend', function () { composing = false; });
+    input.addEventListener('input', function () {
+      autosize();
+      syncSlash();
+    });
+    input.addEventListener('keydown', function (e) {
+      if (slashOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        moveSlash(e.key === 'ArrowDown' ? 1 : -1);
+        return;
+      }
+      if (slashOpen && e.key === 'Escape') {
+        e.preventDefault();
+        closeSlash();
+        return;
+      }
+      if (e.key !== 'Enter') return;
+      if (e.isComposing || composing || e.keyCode === 229) return;
+      if (slashOpen && !e.shiftKey && slashPool.length > 0) {
+        e.preventDefault();
+        runQuick(slashPool[slashSel]);
+        return;
+      }
+      if (e.shiftKey) return;
+      e.preventDefault();
+      void send();
+    });
+    sendBtn.addEventListener('click', function () {
+      if (sending) {
+        try { if (controller) controller.abort(); } catch (e) { /* ignore */ }
+        return;
+      }
+      void send();
+    });
+    clearBtn.addEventListener('click', onClearClick);
+    themeBtn.addEventListener('click', cycleTheme);
+    exportBtn.addEventListener('click', exportChat);
+    closeBtn.addEventListener('click', function () { close(); });
+
+    function onKeyDown(e) {
+      if (closed) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true);
+
+    function onResize() { place(); }
+    window.addEventListener('resize', onResize);
+
+    /* ---------------- 生命周期 ---------------- */
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearInterval(hearTimer);
+      if (recorder) {
+        try { recorder.cancel(); } catch (e) { /* ignore */ }
+        recorder = null;
+      }
+      hearState = 'idle';
+      try { if (controller) controller.abort(); } catch (e) { /* ignore */ }
+      try { document.removeEventListener('keydown', onKeyDown, true); } catch (e) { /* ignore */ }
+      try { window.removeEventListener('resize', onResize); } catch (e) { /* ignore */ }
+      if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
+      try { root.remove(); } catch (e) { /* ignore */ }
+      if (typeof opts.onClose === 'function') {
+        try { opts.onClose(); } catch (e) { console.warn('[dsh-maid-chat] onClose 失败', e); }
+      }
+    }
+
+    render();
+    place();
+    autosize();
+    applyTheme();
+    updateMood();
+    void loadHistory();
+    setTimeout(function () { if (!closed) input.focus(); }, 30);
+
+    if (opts.initialImage) void setImageFile(opts.initialImage);
+    if (opts.initialEncoded) setEncoded(opts.initialEncoded);
+
+    return {
+      el: root,
+      close: close,
+      flash: flash,
+      setImageFile: setImageFile,
+      setEncoded: setEncoded,
+      startHear: function () { void hearStart(); },
+      stopHear: function () { void hearStop(); },
+      isHearing: function () { return hearState === 'recording'; },
+    };
+  }
+
+  S.mountChatDialog = mountChatPanel;
+  console.info('[dsh-maid-chat] 桌宠常驻对话窗已接管（PetShared.mountChatDialog 被覆盖）');
+})();
