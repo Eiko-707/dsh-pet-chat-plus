@@ -311,20 +311,32 @@
     });
   }, 9200);
 
-  /* 8b) 放大看：裁中间一块再发 */
+  /* 8b) 放大看：先弹取景浮层，选一块再发 */
   setTimeout(function () {
-    step('zoom', function () {
+    step('zoom-pick-open', function () {
       var chips = root().querySelectorAll('.dsh-maid-watch');
       window.__rowsBeforeZoom = check().rows;
       if (chips[1]) chips[1].click();
+      var box = q('.dsh-maid-pick');
+      window.__report.pickOpen = box ? box.getAttribute('data-on') : null;
+      window.__report.pickCount = box ? box.querySelectorAll('[data-region]').length : 0;
     });
   }, 13000);
+  setTimeout(function () {
+    step('zoom-click-region', function () {
+      var box = q('.dsh-maid-pick');
+      var target = box ? box.querySelector('[data-region="tr"]') : null;
+      window.__report.pickHasTr = !!target;
+      if (target) target.click();
+      window.__report.pickClosedAfter = q('.dsh-maid-pick').getAttribute('data-on');
+    });
+  }, 13400);
   setTimeout(function () {
     step('afterZoom', function () {
       window.__report.afterZoom = check();
       window.__report.zoomSent = window.__report.afterZoom.rows > window.__rowsBeforeZoom;
     });
-  }, 14000);
+  }, 14200);
   setTimeout(function () {
     step('watch-sent', function () {
       window.__report.afterWatch = check();

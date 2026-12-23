@@ -46,8 +46,18 @@
     { key: '讲故事', emoji: '📖', text: '讲个短故事哄我睡觉吧。' },
     { key: '唱歌', emoji: '🎵', text: '唱首歌给我听。' },
     { key: '心情', emoji: '💭', text: '你现在心情怎么样？' },
+    { key: '总结这页', emoji: '📝', text: '看一眼我屏幕中间这块，把知识点用 3-5 条列出来，每条一行，别客套。' },
+    { key: '讲解术语', emoji: '🔎', text: '看一眼我屏幕中间这块，把里面出现的专业术语用大白话各解释一句。' },
   ];
   var MOOD_LABEL = { calm: '安静', happy: '开心', shy: '害羞', sleepy: '困困', angry: '有点气', proud: '得意' };
+  /* 取景方案：正中间一块，或四宫格里的一块（都是原像素，不走整屏压缩） */
+  var REGIONS = [
+    { id: 'center', label: '中间', fx: 0.225, fy: 0.225, fw: 0.55, fh: 0.55, hint: '屏幕中间' },
+    { id: 'tl', label: '左上', fx: 0, fy: 0, fw: 0.5, fh: 0.5, hint: '左上角' },
+    { id: 'tr', label: '右上', fx: 0.5, fy: 0, fw: 0.5, fh: 0.5, hint: '右上角' },
+    { id: 'bl', label: '左下', fx: 0, fy: 0.5, fw: 0.5, fh: 0.5, hint: '左下角' },
+    { id: 'br', label: '右下', fx: 0.5, fy: 0.5, fw: 0.5, fh: 0.5, hint: '右下角' },
+  ];
   /* 情绪判定：纯本地关键词，不额外调用模型，零延迟零成本 */
   var MOOD_RULES = [
     { mood: 'angry', words: ['生气', '哼', '讨厌', '不理你', '过分', '气死'] },
@@ -537,6 +547,25 @@
     var slashBox = node('div', 'dsh-maid-slash');
     foot.appendChild(slashBox);
 
+    /* 取景选择浮层：点「放大」时弹出，选哪块就发哪块 */
+    var pickBox = node('div', 'dsh-maid-slash dsh-maid-pick');
+    for (var ri = 0; ri < REGIONS.length; ri += 1) {
+      (function (region) {
+        var btn = node('button', 'dsh-maid-slash-item');
+        btn.type = 'button';
+        btn.setAttribute('data-region', region.id);
+        btn.appendChild(node('span', 'dsh-maid-slash-text', region.label + '一块'));
+        btn.appendChild(node('span', 'dsh-maid-slash-key', region.id === 'center' ? '原像素' : '1/4'));
+        btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        btn.addEventListener('click', function () {
+          closePick();
+          void zoomLook(region.id);
+        });
+        pickBox.appendChild(btn);
+      })(REGIONS[ri]);
+    }
+    foot.appendChild(pickBox);
+
     root.appendChild(head);
     root.appendChild(list);
     root.appendChild(foot);
@@ -690,6 +719,19 @@
       slashBox.removeAttribute('data-on');
     }
 
+    var pickOpen = false;
+    function openPick() {
+      pickOpen = true;
+      pickBox.setAttribute('data-on', '1');
+      zoomChip.setAttribute('data-on', '1');
+    }
+    function closePick() {
+      if (!pickOpen) return;
+      pickOpen = false;
+      pickBox.removeAttribute('data-on');
+      zoomChip.removeAttribute('data-on');
+    }
+
     function syncSlash() {
       var value = input.value;
       if (value.charAt(0) !== '/') { closeSlash(); return; }
@@ -812,18 +854,18 @@
       await send();
     }
 
-    /* 整屏缩小后小字会糊：裁中间一块再发，等于给她一个放大镜 */
-    function cropShot(got, ratio) {
+    /* 整屏压到 2048 长边后小字会糊：只裁一块原像素发过去，等于给她一个放大镜 */
+    function cropRect(got, fx, fy, fw, fh) {
       return new Promise(function (resolve) {
         try {
           var img = got.img;
           var w = img.naturalWidth || img.width;
           var h = img.naturalHeight || img.height;
           if (!w || !h) { resolve(null); return; }
-          var cw = Math.max(1, Math.round(w * ratio));
-          var ch = Math.max(1, Math.round(h * ratio));
-          var sx = Math.max(0, Math.round((w - cw) / 2));
-          var sy = Math.max(0, Math.round((h - ch) / 2));
+          var cw = Math.max(1, Math.min(w, Math.round(w * fw)));
+          var ch = Math.max(1, Math.min(h, Math.round(h * fh)));
+          var sx = Math.max(0, Math.min(w - cw, Math.round(w * fx)));
+          var sy = Math.max(0, Math.min(h - ch, Math.round(h * fy)));
           var c = document.createElement('canvas');
           c.width = cw;
           c.height = ch;
@@ -836,17 +878,22 @@
       });
     }
 
-    async function zoomLook() {
+    async function zoomLook(regionId) {
       if (closed || sending) return;
-      flash('正在放大抓屏…');
+      var region = null;
+      for (var i = 0; i < REGIONS.length; i += 1) {
+        if (REGIONS[i].id === regionId) region = REGIONS[i];
+      }
+      if (!region) region = REGIONS[0];
+      flash('正在抓取' + region.hint + '…');
       var got = await grabScreen();
       if (closed) return;
       if (!got) { flash('抓不到屏幕画面（系统可能拒绝了录屏）'); return; }
-      var cropped = await cropShot(got, 0.55);
+      var cropped = await cropRect(got, region.fx, region.fy, region.fw, region.fh);
       if (!cropped) { flash('裁剪失败，改用整屏'); await takeLook(); return; }
       setAttachment(cropped);
       if (!input.value.trim()) {
-        input.value = '这是我屏幕中间放大的一块，帮我看看上面写了什么、在讲什么。';
+        input.value = '这是我屏幕' + region.hint + '放大的一块，帮我看看上面写了什么、在讲什么。';
         autosize();
       }
       await send();
@@ -1394,7 +1441,7 @@
     clearBtn.addEventListener('click', onClearClick);
     themeBtn.addEventListener('click', cycleTheme);
     lookBtn.addEventListener('click', function () { void takeLook(); });
-    zoomChip.addEventListener('click', function () { void zoomLook(); });
+    zoomChip.addEventListener('click', function () { if (pickOpen) closePick(); else openPick(); });
     watchChip.addEventListener('click', toggleWatch);
     exportBtn.addEventListener('click', exportChat);
     closeBtn.addEventListener('click', function () { close(); });
@@ -1403,6 +1450,7 @@
       if (closed) return;
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (pickOpen) { closePick(); return; }
         close();
       }
     }
@@ -1422,6 +1470,7 @@
         recorder = null;
       }
       hearState = 'idle';
+      pickOpen = false;
       try { if (controller) controller.abort(); } catch (e) { /* ignore */ }
       try { document.removeEventListener('keydown', onKeyDown, true); } catch (e) { /* ignore */ }
       try { window.removeEventListener('resize', onResize); } catch (e) { /* ignore */ }
