@@ -51,6 +51,8 @@
     { key: '讲故事', emoji: '📖', text: '讲个短故事哄我睡觉吧。' },
     { key: '唱歌', emoji: '🎵', text: '唱首歌给我听。' },
     { key: '心情', emoji: '💭', text: '你现在心情怎么样？' },
+    { key: '去角落', emoji: '🪑', text: '你先找个角落待着去，我在忙。' },
+    { key: '回来', emoji: '↩️', text: '回来吧，别躲着了。' },
     { key: '总结这页', emoji: '📝', text: '看一眼我屏幕中间这块，把知识点用 3-5 条列出来，每条一行，别客套。' },
     { key: '讲解术语', emoji: '🔎', text: '看一眼我屏幕中间这块，把里面出现的专业术语用大白话各解释一句。' },
   ];
@@ -1170,6 +1172,25 @@
       void send();
     }
 
+    /* 让她真的走过去，并让对话窗跟着她走：
+       窗是开窗那一刻按宠物位置摆的，她走了窗不跟，看起来就像「人走了框还杵在原地」。 */
+    function followFor(ms) {
+      var t0 = Date.now();
+      (function tick() {
+        if (closed) return;
+        place();
+        if (Date.now() - t0 < ms) setTimeout(tick, 60);
+      })();
+    }
+    function applyAct(kind) {
+      var moved = kind === 'home' ? petGoHome() : movePetTo(kind);
+      if (!moved) {
+        flash('这个窗挪不动她（没找到宠物本体）');
+        return;
+      }
+      followFor(kind === 'home' ? 260 : 1300);
+    }
+
     /* ---------------- 看屏幕 / 盯屏 ----------------
        抓屏走 dsh-pet 自己的 preload 桥 petBridge.captureScreen()（主进程 desktopCapturer 一次性读取），
        不建流、不留存；抓到的图当普通附件塞进 /chat，走的是她本来就能看图的通道。 */
@@ -1728,9 +1749,11 @@
       setAttachment(null);
       detectCallsign(text);
       detectTopic(text);
+      var actKind = actOnText(text, currentSprite());
       render();
       scrollToBottom();
       setBusy(true);
+      if (actKind) applyAct(actKind);
 
       var body = { text: memoryContext() + text };
       if (att) body.attachment = { mediaType: att.mediaType, data: att.data };
@@ -1977,6 +2000,90 @@
       if (typeof sprites !== 'undefined' && sprites && sprites.length) return sprites[0];
     } catch (e) { /* 不是宠物宿主，忽略 */ }
     return null;
+  }
+
+  /* ---------------- 会走动：让「去角落待着」变成真的位移 ----------------
+   * 原来的对话通道只有文字 + 动画点播（宿主 chatWithPet 里 generated.action 只喂 playback），
+   * 没有任何移动出口，所以她说「我去角落」却纹丝不动。这里补的是渲染端位移：
+   * 直接调 sprite 自己的 moveToCenter(rx, ry, 'line', ms)——归一化坐标、内部会夹到可达区域、
+   * 并顺带停掉漫游；「回来」走 goHome() 回配置角落。不新增窗口、不改宿主协议。 */
+  var CORNERS = {
+    tl: { x: 0.12, y: 0.14, label: '左上角' },
+    tr: { x: 0.88, y: 0.14, label: '右上角' },
+    bl: { x: 0.12, y: 0.86, label: '左下角' },
+    br: { x: 0.88, y: 0.86, label: '右下角' }
+  };
+  var MOVE_AWAY = ['角落', '一边去', '一边待', '边上', '旁边', '躲起来', '躲一边', '别挡', '不挡', '让开',
+    '走开', '挪开', '闪开', '待着去', '站好', '去那边', '别吵', '安静待', '别晃'];
+  var MOVE_BACK = ['回来', '过来', '回原位', '回到原位', '回原来', '别跑', '过来抱'];
+  function explicitCorner(text) {
+    if (/左上/.test(text)) return 'tl';
+    if (/右上/.test(text)) return 'tr';
+    if (/左下/.test(text)) return 'bl';
+    if (/右下/.test(text)) return 'br';
+    return null;
+  }
+  function spriteCenter(sprite) {
+    try {
+      if (typeof VIEW === 'undefined' || !VIEW || !VIEW.w || !VIEW.h) return null;
+      var x = (sprite.pos.x + (sprite.halfW || 0)) / VIEW.w;
+      var y = (sprite.pos.y + (sprite.halfH || 0)) / VIEW.h;
+      if (!isFinite(x) || !isFinite(y)) return null;
+      return { x: x, y: y };
+    } catch (e) { return null; }
+  }
+  /* 没说具体哪个角就挑离她最远的角——「去找个角落」要的是「离开视线中心」 */
+  function farthestCorner(sprite) {
+    var at = spriteCenter(sprite);
+    if (!at) return 'br';
+    var best = 'br';
+    var bestD = -1;
+    for (var key in CORNERS) {
+      if (!Object.prototype.hasOwnProperty.call(CORNERS, key)) continue;
+      var dx = CORNERS[key].x - at.x;
+      var dy = CORNERS[key].y - at.y;
+      var d = dx * dx + dy * dy;
+      if (d > bestD) { bestD = d; best = key; }
+    }
+    return best;
+  }
+  function movePetTo(key, sprite) {
+    var c = CORNERS[key];
+    if (!c) return false;
+    var s = sprite || currentSprite();
+    if (!s || typeof s.moveToCenter !== 'function') return false;
+    try {
+      s.moveToCenter(c.x, c.y, 'line', 1100);
+      return true;
+    } catch (e) {
+      console.warn('[dsh-maid-chat] 移动失败', e);
+      return false;
+    }
+  }
+  function petGoHome(sprite) {
+    var s = sprite || currentSprite();
+    if (!s) return false;
+    try {
+      if (typeof s.goHome === 'function') { s.goHome(); return true; }
+      if (typeof s.moveToCenter === 'function') { s.moveToCenter(0.5, 0.5, 'line', 900); return true; }
+    } catch (e) {
+      console.warn('[dsh-maid-chat] 回到原位失败', e);
+    }
+    return false;
+  }
+  /* 从一句话里判断「该不该动、动到哪」：显式方位 > 离开类 > 回来类，都没有就返回空串 */
+  function actOnText(text, sprite) {
+    if (typeof text !== 'string' || text === '') return '';
+    var ex = explicitCorner(text);
+    if (ex) return ex;
+    var i;
+    for (i = 0; i < MOVE_BACK.length; i++) {
+      if (text.indexOf(MOVE_BACK[i]) >= 0) return 'home';
+    }
+    for (i = 0; i < MOVE_AWAY.length; i++) {
+      if (text.indexOf(MOVE_AWAY[i]) >= 0) return farthestCorner(sprite || currentSprite());
+    }
+    return '';
   }
 
   window.addEventListener('dsh-maid-hotkey', function () {

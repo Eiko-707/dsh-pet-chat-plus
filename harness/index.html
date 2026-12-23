@@ -51,13 +51,23 @@
     return Promise.resolve(true);
   };
 
-  /* 假的宠物实例：给全局热键留一个可调用的入口 */
+  /* 假的宠物实例：给全局热键留一个可调用的入口，同时记录“移动指令”好断言 */
   var sprites = [
     {
       pet: { id: 'main' },
+      pos: { x: 600, y: 300 },
+      halfW: 60,
+      halfH: 80,
       showChatFromMenu: function () { window.__hotkeyOpened = (window.__hotkeyOpened || 0) + 1; },
+      moveToCenter: function (x, y, mode, duration) {
+        window.__movedTo = { x: x, y: y, mode: mode, duration: duration };
+        this.pos = { x: x * 1200 - this.halfW, y: y * 800 - this.halfH };
+      },
+      goHome: function () { window.__homeCount = (window.__homeCount || 0) + 1; },
     },
   ];
+  /* 视口归一化空间：约定成 1200x800，够 farthestCorner 算距离 */
+  var VIEW = { x: 0, y: 0, w: 1200, h: 800 };
 
   /* 假抓屏：每次换一种颜色，用来触发“画面变了” */
   (function fakeScreen() {
@@ -448,6 +458,29 @@
       window.__report.copiedHasNewName = String(window.__copied || '').indexOf('小蓝鲸') >= 0;
     });
   }, 21900);
+
+  /* 11b) 会走动：说“去角落”真的位移，说“回来”回原位 */
+  setTimeout(function () {
+    step('move-away', function () {
+      var inp = q('.dsh-maid-input');
+      inp.value = '你先去角落待着，我上课了';
+      inp.dispatchEvent(new Event('input'));
+      q('.dsh-maid-send').click();
+      window.__report.movedTo = window.__movedTo || null;
+      window.__report.movedAway = !!window.__movedTo;
+    });
+  }, 22050);
+  setTimeout(function () {
+    step('move-back', function () {
+      window.__movedTo = null;
+      var inp = q('.dsh-maid-input');
+      inp.value = '回来吧';
+      inp.dispatchEvent(new Event('input'));
+      q('.dsh-maid-send').click();
+      window.__report.homeCalled = (window.__homeCount || 0) > 0;
+      window.__report.movedAfterHome = !!window.__movedTo;
+    });
+  }, 22150);
 
   /* 9) 关闭 */
   setTimeout(function () {
