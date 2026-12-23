@@ -1,6 +1,6 @@
 {
   "name": "dsh-pet-chat-plus",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "常驻对话窗增强补丁：给 DSH 桌面宠物一个有历史、能语音、能停能重试的聊天窗",
   "keywords": ["dsh", "dsh-pet", "deepseek-harness", "electron", "desktop-pet", "chat-ui"],

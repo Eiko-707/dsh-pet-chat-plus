@@ -19,6 +19,8 @@ This patch swaps `PetShared.mountChatDialog` for a persistent panel and adds wha
 | Copy | select manually | **click a message** |
 | Paste image | drag / screenshot key | **`Ctrl+V`** |
 | Themes | — | **light / night / sakura**, persisted |
+| Avatar | maid portrait | **built-in whale (blue) SVG** — vector, no asset files, recolors with the theme |
+| Name | hard-coded | **double-click the title to rename**; stored in the memory file |
 | Mood | — | avatar glow reflects her mood |
 | Affinity | — | **Lv.1–10**, local, +1 per exchange |
 | Quick phrases | — | type **`/`** and pick one |

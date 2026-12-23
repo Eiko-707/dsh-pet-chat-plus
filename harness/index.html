@@ -82,6 +82,16 @@
 
   (function fakeAudio() {
     var procs = [];
+    /* 剪贴板桩：导出/复制走 writeText，记到 window.__copied 里好断言 */
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: function (text) {
+          window.__copied = String(text == null ? '' : text);
+          return Promise.resolve();
+        },
+      },
+    });
     Object.defineProperty(navigator, 'mediaDevices', {
       configurable: true,
       value: {
@@ -411,6 +421,33 @@
       window.__report.writtenParsed = window.__written ? JSON.parse(window.__written) : null;
     });
   }, 21600);
+
+  /* 11) 头像（大肥鱼 SVN）+ 名字可改 */
+  setTimeout(function () {
+    step('avatar-name', function () {
+      var whale = q('.dsh-maid-dot .dsh-maid-whale svg');
+      window.__report.avatarSvg = !!whale;
+      window.__report.avatarPanel = whale ? whale.querySelectorAll('ellipse,path,circle').length : 0;
+      var title = q('.dsh-maid-title');
+      window.__report.defaultName = title ? title.textContent : null;
+      window.__report.defaultPlaceholder = (q('.dsh-maid-input') || {}).placeholder;
+      /* 双击改名 → 输入 → 回车 */
+      if (title) {
+        title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        window.__report.renameEditable = title.getAttribute('contenteditable');
+        title.textContent = '小蓝鲸';
+        title.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      }
+      window.__report.nameAfterRename = (q('.dsh-maid-title') || {}).textContent;
+      window.__report.placeholderAfterRename = (q('.dsh-maid-input') || {}).placeholder;
+      window.__report.renameFlash = (q('.dsh-maid-err') || {}).textContent;
+      window.__report.namePersisted = window.localStorage.getItem('dsh-maid-chat/name-v1');
+      /* 导出署名要跟着改 */
+      var exp = q('.dsh-maid-iconbtn[title*="导出"]');
+      if (exp) exp.click();
+      window.__report.copiedHasNewName = String(window.__copied || '').indexOf('小蓝鲸') >= 0;
+    });
+  }, 21900);
 
   /* 9) 关闭 */
   setTimeout(function () {

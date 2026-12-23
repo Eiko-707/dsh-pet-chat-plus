@@ -27,7 +27,11 @@
   var PANEL_H = 436;
   var HISTORY_ROUNDS = 40;
   var SEND_TIMEOUT_MS = 90000;
-  var TITLE = '蓝毛小女仆';
+  /* 她的名字：GitHub 用户想换成自己的，改这一行就行；也可以在窗里双击标题当场改。
+   * 优先级：用户改过的（localStorage / dsh-maid-memory.json 的 petName） > DEFAULT_NAME */
+  var DEFAULT_NAME = '大肥鱼';
+  var NAME_KEY = 'dsh-maid-chat/name-v1';
+  var NAME_LIMIT = 16;
   var SUBTITLE = '';
 
   /* ---- 本项目的“独特功能”用到的常量 ---- */
@@ -242,6 +246,88 @@
     'box-shadow:0 0 0 3px rgba(60,190,130,.16)}',
     '.dsh-maid-chat[data-theme="night"] .dsh-maid-watch{background:rgba(120,160,230,.16);color:rgba(200,220,250,.8)}',
     '.dsh-maid-chat[data-theme="night"] .dsh-maid-watch[data-on="1"]{background:linear-gradient(180deg,#7fd6a8,#2f8f63);color:#06231a}',
+
+    /* ================= 外观打磨（2.4） ================= */
+    /* 头像换成「大肥鱼」：一枚圆角小徽章 + 内联 SVG；主题/情绪只改 CSS 变量，不换图 */
+    '.dsh-maid-dot{width:30px;height:30px;border-radius:11px;overflow:hidden;',
+    'display:flex;align-items:center;justify-content:center;',
+    'background:radial-gradient(circle at 50% 118%,#d8e8ff 0%,#eef5ff 68%,#f8fbff 100%);',
+    'box-shadow:inset 0 0 0 1px rgba(96,145,228,.3),0 2px 7px rgba(30,70,160,.18)}',
+    '.dsh-maid-whale{width:27px;height:27px;display:block;pointer-events:none;',
+    'transition:filter .45s,transform .45s}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-dot{background:radial-gradient(circle at 50% 118%,#ffdbe8 0%,#fff0f6 70%,#fffafc 100%)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-dot{background:radial-gradient(circle at 50% 118%,#26334c 0%,#1d2739 70%,#1a2230 100%);',
+    'box-shadow:inset 0 0 0 1px rgba(120,160,230,.34),0 2px 7px rgba(0,0,0,.4)}',
+    /* 情绪：只换鱼的配色 + 一圈光晕 */
+    '.dsh-maid-dot[data-mood="happy"]{--dmc-whale-1:#ffd98a;--dmc-whale-2:#ef9f22;',
+    'background:radial-gradient(circle at 50% 118%,#fff0cc 0%,#fffaf0 72%);',
+    'box-shadow:inset 0 0 0 1px rgba(238,166,40,.45),0 0 0 3px rgba(255,196,70,.18)}',
+    '.dsh-maid-dot[data-mood="shy"]{--dmc-whale-1:#ffc3d8;--dmc-whale-2:#e8678f;',
+    'background:radial-gradient(circle at 50% 118%,#ffe2ec 0%,#fff7fa 72%);',
+    'box-shadow:inset 0 0 0 1px rgba(232,110,150,.42),0 0 0 3px rgba(255,150,190,.18)}',
+    '.dsh-maid-dot[data-mood="sleepy"]{--dmc-whale-1:#c8d2f0;--dmc-whale-2:#7c88b4;',
+    'background:radial-gradient(circle at 50% 118%,#e6eafb 0%,#f6f8ff 72%)}',
+    '.dsh-maid-dot[data-mood="angry"]{--dmc-whale-1:#ffbfae;--dmc-whale-2:#e0603f;',
+    'background:radial-gradient(circle at 50% 118%,#ffe3da 0%,#fff7f4 72%);',
+    'box-shadow:inset 0 0 0 1px rgba(224,96,63,.42),0 0 0 3px rgba(240,110,80,.16)}',
+    '.dsh-maid-dot[data-mood="proud"]{--dmc-whale-1:#a9f0c6;--dmc-whale-2:#2fa86b;',
+    'background:radial-gradient(circle at 50% 118%,#d8fbe8 0%,#f4fffa 72%);',
+    'box-shadow:inset 0 0 0 1px rgba(47,168,107,.4),0 0 0 3px rgba(70,205,140,.16)}',
+
+    /* 面板：更柔的边、双层阴影、顶部内高光 */
+    '.dsh-pet-chat.dsh-maid-chat{border-radius:16px;border:1px solid rgba(90,140,225,.22);',
+    'box-shadow:0 22px 56px rgba(20,40,90,.26),0 2px 6px rgba(20,40,90,.1),inset 0 1px 0 #fff}',
+    '.dsh-maid-head{padding:10px 10px 10px 11px;gap:9px}',
+    '.dsh-maid-title{font-size:14.5px;letter-spacing:.2px}',
+    '.dsh-maid-title.is-editing{outline:none;border-radius:6px;background:#fff;',
+    'box-shadow:0 0 0 2px rgba(70,130,240,.45);padding:1px 5px;margin:-1px -5px;cursor:text;',
+    'text-overflow:clip;overflow:visible}',
+    '.dsh-maid-sub{font-size:10.8px;letter-spacing:.1px}',
+
+    /* 消息：圆角加大、出现时淡入、气泡小尾巴 */
+    '.dsh-maid-list{gap:9px;padding:12px 11px 6px}',
+    '.dsh-maid-row{animation:dmc-rise .22s ease-out both}',
+    '@keyframes dmc-rise{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}',
+    '.dsh-maid-msg{border-radius:13px;padding:8px 11px;font-size:13.5px;line-height:1.6}',
+    '.dsh-maid-row.user .dsh-maid-msg{border-bottom-right-radius:5px;',
+    'box-shadow:0 3px 10px rgba(45,95,200,.24)}',
+    '.dsh-maid-row.assistant .dsh-maid-msg{border-bottom-left-radius:5px;',
+    'box-shadow:0 2px 8px rgba(30,60,120,.1)}',
+    '.dsh-maid-who{font-size:10px;letter-spacing:.2px;opacity:.9}',
+    /* 空态：一条淡淡的小鲸鱼 */
+    '.dsh-maid-empty{font-size:12.5px;line-height:1.85}',
+    '.dsh-maid-empty::before{content:"\\1F433";display:block;font-size:34px;line-height:1;',
+    'opacity:.18;margin-bottom:8px}',
+
+    /* 底部：输入区像一张小卡片，发送键带一点投影 */
+    '.dsh-maid-foot{padding:9px 10px 10px}',
+    '.dsh-maid-inputwrap{border-radius:13px;padding:3px;box-shadow:0 2px 8px rgba(30,60,120,.07)}',
+    '.dsh-maid-inputwrap:focus-within{box-shadow:0 0 0 3px rgba(70,130,240,.14),0 2px 10px rgba(30,60,120,.1)}',
+    '.dsh-maid-input{padding:7px 9px}',
+    '.dsh-maid-send{border-radius:10px;height:31px;padding:0 14px;letter-spacing:.3px;',
+    'box-shadow:0 3px 9px rgba(45,95,200,.28)}',
+    '.dsh-maid-send:active{transform:translateY(1px)}',
+    '.dsh-maid-mic{border-radius:10px}',
+    '.dsh-maid-tools{margin-top:6px}',
+    '.dsh-maid-hint{font-size:10.2px;letter-spacing:.1px}',
+    '.dsh-maid-memor{padding:7px 12px 6px;background:linear-gradient(180deg,rgba(234,242,255,.9),rgba(240,246,255,0));',
+    'border-bottom:1px solid rgba(120,160,220,.14)}',
+    '.dsh-maid-memor-text{font-size:11.2px;display:flex;align-items:center;gap:5px}',
+    '.dsh-maid-memor-text::before{content:"";width:5px;height:5px;border-radius:50%;flex:0 0 auto;',
+    'background:linear-gradient(180deg,#8fb8ff,#4b7fe0);box-shadow:0 0 0 3px rgba(90,140,235,.13)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-memor{background:linear-gradient(180deg,rgba(40,62,104,.92),rgba(28,44,74,0));',
+    'border-bottom-color:rgba(120,160,220,.2)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-memor-text::before{background:linear-gradient(180deg,#7fd2ff,#3a8fd6);',
+    'box-shadow:0 0 0 3px rgba(90,180,255,.16)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-memor{background:linear-gradient(180deg,rgba(255,238,245,.92),rgba(255,246,250,0));',
+    'border-bottom-color:rgba(230,150,190,.2)}',
+    '.dsh-maid-chat[data-theme="sakura"] .dsh-maid-memor-text::before{background:linear-gradient(180deg,#ffb3d1,#e86aa0);',
+    'box-shadow:0 0 0 3px rgba(240,140,190,.16)}',
+    '.dsh-maid-watch{padding:3px 10px;font-weight:600;transition:background .15s,color .15s}',
+    '.dsh-maid-iconbtn{border-radius:8px;font-size:14.5px}',
+    '.dsh-maid-slash{border-radius:13px;box-shadow:0 18px 40px rgba(25,55,110,.26)}',
+    '.dsh-maid-slash-item{border-radius:9px;padding:7px 9px}',
+    '.dsh-maid-pill{bottom:122px}',
   ].join('\n');
 
   /* ---------------- 录音与识别 ---------------- */
@@ -421,6 +507,60 @@
     try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 无痕模式忽略 */ }
   }
 
+  /* ---------------- 名字 ---------------- */
+  function cleanName(raw) {
+    var s = String(raw == null ? '' : raw).replace(/[\r\n\t]+/g, ' ').trim();
+    return s.slice(0, NAME_LIMIT);
+  }
+
+  function storedName() {
+    var v = readPrefs(NAME_KEY, '');
+    return cleanName(typeof v === 'string' ? v : '');
+  }
+
+  function saveName(name) {
+    var s = cleanName(name);
+    writePrefs(NAME_KEY, s);
+    return s || DEFAULT_NAME;
+  }
+
+  /* 大肥鱼头像：内联 SVG，配色走 CSS 变量，主题/情绪只改变量，不换图 */
+  function whaleAvatar() {
+    var wrap = document.createElement('span');
+    wrap.className = 'dsh-maid-whale';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.innerHTML =
+      '<svg viewBox="0 0 44 44" width="100%" height="100%" focusable="false">' +
+        '<defs>' +
+          '<linearGradient id="dmc-whale-body" x1="0" y1="0" x2=".35" y2="1">' +
+            '<stop offset="0" stop-color="var(--dmc-whale-1,#93c3ff)"/>' +
+            '<stop offset="1" stop-color="var(--dmc-whale-2,#3f74dd)"/>' +
+          '</linearGradient>' +
+        '</defs>' +
+        /* 尾巴 */
+        '<path d="M31 22 40 15.4 37.4 22 40 28.6Z" fill="var(--dmc-whale-2,#3f74dd)"/>' +
+        /* 身体 */
+        '<ellipse cx="20" cy="23" rx="13" ry="10.4" fill="url(#dmc-whale-body)"/>' +
+        /* 高光 */
+        '<ellipse cx="16.6" cy="18.2" rx="7.4" ry="4" fill="#ffffff" opacity=".22"/>' +
+        /* 白肚皮 */
+        '<ellipse cx="20" cy="28.6" rx="9.4" ry="4.4" fill="#eef6ff" opacity=".72"/>' +
+        /* 眼睛 + 眼神光 */
+        '<circle cx="14.4" cy="21.4" r="1.9" fill="#17233d"/>' +
+        '<circle cx="15" cy="20.8" r=".62" fill="#ffffff"/>' +
+        /* 笑嘴 */
+        '<path d="M17.6 25.3c1.7 1.5 3.7 1.5 5.3 0" stroke="#17233d" stroke-width="1.3" ' +
+          'fill="none" stroke-linecap="round"/>' +
+        /* 腮红 */
+        '<ellipse cx="11" cy="24.4" rx="2.2" ry="1.3" fill="#ff9db8" opacity=".62"/>' +
+        /* 喷水 */
+        '<path d="M11.2 12.6c.1-2.7 1.5-4.6 3.9-5.5" stroke="#bfe0ff" stroke-width="1.7" ' +
+          'fill="none" stroke-linecap="round" opacity=".92"/>' +
+        '<circle cx="16.4" cy="6.4" r="1.25" fill="#bfe0ff" opacity=".92"/>' +
+      '</svg>';
+    return wrap;
+  }
+
   /* ---------------- 记忆（小 JSON：亲密度 / 称呼 / 聊过的话题） ----------------
    * 优先落盘到 Electron userData 下的 dsh-maid-memory.json（走 preload 桥），
    * 拿不到桥（比如别的宿主）就退回 localStorage —— 功能不丢，只是不可移植。 */
@@ -433,6 +573,7 @@
       firstMet: null,
       lastSeen: null,
       callsign: '主人',
+      petName: '',
       affinity: 0,
       rounds: 0,
       topics: [],
@@ -443,6 +584,7 @@
     var mem = blankMemory();
     if (!raw || typeof raw !== 'object') return mem;
     if (typeof raw.callsign === 'string' && raw.callsign.trim()) mem.callsign = raw.callsign.trim().slice(0, 12);
+    if (typeof raw.petName === 'string' && raw.petName.trim()) mem.petName = cleanName(raw.petName);
     if (isFinite(raw.affinity)) mem.affinity = Math.max(0, Math.round(raw.affinity));
     if (isFinite(raw.rounds)) mem.rounds = Math.max(0, Math.round(raw.rounds));
     if (typeof raw.firstMet === 'string') mem.firstMet = raw.firstMet;
@@ -521,8 +663,9 @@
     var slashOpen = false;
     var slashSel = 0;
     var slashPool = [];
+    var petName = storedName() || DEFAULT_NAME;
 
-    var HINT_TEXT = 'Enter 发送 · Shift+Enter 换行 · 按住 🎤 · / 快捷词';
+  var HINT_TEXT = 'Enter 发送 · Shift+Enter 换行 · / 快捷词';
 
     /* ---------------- DOM ---------------- */
     var root = node('div', 'dsh-pet-chat dsh-maid-chat');
@@ -530,8 +673,9 @@
 
     var head = node('div', 'dsh-maid-head');
     var dot = node('div', 'dsh-maid-dot');
+    dot.appendChild(whaleAvatar());
     var titleBox = node('div', 'dsh-maid-titlebox');
-    var titleEl = node('div', 'dsh-maid-title', TITLE);
+    var titleEl = node('div', 'dsh-maid-title', petName);
     var subEl = node('div', 'dsh-maid-sub', SUBTITLE);
     titleBox.appendChild(titleEl);
     titleBox.appendChild(subEl);
@@ -585,7 +729,7 @@
     micBtn.type = 'button';
     micBtn.title = '按住说话（不松手就一直录）';
     var input = node('textarea', 'dsh-maid-input');
-    input.placeholder = '和小女仆说点什么…';
+    input.placeholder = '和' + petName + '说点什么…';
     input.rows = 1;
     var sendBtn = node('button', 'dsh-maid-send', '发送');
     sendBtn.type = 'button';
@@ -762,11 +906,15 @@
     }
 
     function paintMemory() {
-      var bits = ['Lv.' + levelOf(affinity)];
+      var bits = [];
       if (mem.rounds > 0) bits.push('聊过 ' + mem.rounds + ' 句');
       if (mem.topics.length > 0) bits.push('记得 ' + mem.topics.length + ' 个话题');
       var ago = timeAgo(mem.lastSeen);
-      memorText.textContent = bits.join(' · ') + (ago && ago !== '刚刚' ? ' · 上次 ' + ago : '');
+      var line = bits.join(' · ');
+      if (ago && ago !== '刚刚') line += (line ? ' · ' : '') + '上次 ' + ago;
+      /* 没有可说的就不占地方：这一条只在“她真的记得点什么”时出现 */
+      memorBar.style.display = line ? '' : 'none';
+      memorText.textContent = line;
       if (memMoreOpen) {
         memorMore.textContent = mem.topics.length
           ? mem.topics.map(function (t) { return '· ' + t.text; }).join('\n')
@@ -775,6 +923,57 @@
         memorMore.textContent = '';
       }
       memorBar.setAttribute('data-open', memMoreOpen ? '1' : '0');
+    }
+
+    /* ---------------- 名字（双击标题就能改） ---------------- */
+    function paintName() {
+      if (titleEl.getAttribute('contenteditable') !== 'true') titleEl.textContent = petName;
+      titleEl.title = '双击改名（现在是「' + petName + '」）';
+      root.setAttribute('data-name', petName);
+      input.placeholder = '和' + petName + '说点什么…';
+      exportBtn.title = '把整段对话导出成 Markdown 复制走（署名用「' + petName + '」）';
+      clearBtn.title = '清空对话记忆（' + petName + ' 会忘掉这段）';
+    }
+
+    function applyName(next, persist) {
+      var s = cleanName(next);
+      if (!s) return false;
+      if (s === petName) { paintName(); return true; }
+      petName = s;
+      if (persist !== false) saveName(s);
+      mem.petName = s;
+      scheduleMemorySave();
+      paintName();
+      render();
+      return true;
+    }
+
+    function beginRename() {
+      if (titleEl.getAttribute('contenteditable') === 'true') return;
+      titleEl.setAttribute('contenteditable', 'true');
+      titleEl.classList.add('is-editing');
+      try {
+        titleEl.focus();
+        var sel = window.getSelection();
+        var range = document.createRange();
+        range.selectNodeContents(titleEl);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch (e) { /* 选区失败也能继续手打 */ }
+    }
+
+    function endRename(commit) {
+      if (titleEl.getAttribute('contenteditable') !== 'true') return;
+      var typed = titleEl.textContent || '';
+      titleEl.removeAttribute('contenteditable');
+      titleEl.classList.remove('is-editing');
+      var want = cleanName(typed);
+      if (commit && want && want !== petName) {
+        applyName(want, true);
+        flash('名字改成「' + petName + '」了');
+      } else {
+        paintName();
+      }
     }
 
     /* 称呼：用户自己说的「叫我 X / 以后叫我 X」，认到就改口 */
@@ -848,11 +1047,11 @@
 
     /* ---------------- 导出 Markdown ---------------- */
     function buildMarkdown() {
-      var lines = ['# 与' + TITLE + '的对话', '', '> 导出于 ' + new Date().toLocaleString(), ''];
+      var lines = ['# 与' + petName + '的对话', '', '> 导出于 ' + new Date().toLocaleString(), ''];
       for (var i = 0; i < items.length; i++) {
         var it = items[i];
         if (!it || !it.content) continue;
-        var who = it.role === 'user' ? '我' : TITLE;
+        var who = it.role === 'user' ? '我' : petName;
         var when = timeLabel(it.ts);
         lines.push('**' + who + '**' + (when ? '（' + when + '）' : '') + '：' + it.content);
         lines.push('');
@@ -1137,7 +1336,7 @@
 
     function rowOf(item, pending) {
       var row = node('div', 'dsh-maid-row ' + (item.role === 'user' ? 'user' : 'assistant') + (pending ? ' pending' : ''));
-      var who = item.role === 'user' ? '我' : TITLE;
+      var who = item.role === 'user' ? '我' : petName;
       var when = timeLabel(item.ts);
       row.appendChild(node('div', 'dsh-maid-who', when ? who + ' · ' + when : who));
       var msg = node('div', 'dsh-maid-msg', item.content);
@@ -1666,6 +1865,16 @@
     applyTheme();
     updateMood();
     paintMemory();
+    paintName();
+    titleEl.addEventListener('dblclick', function (e) {
+      e.preventDefault();
+      beginRename();
+    });
+    titleEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); endRename(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endRename(false); }
+    });
+    titleEl.addEventListener('blur', function () { endRename(true); });
     memorBar.addEventListener('click', function () {
       memMoreOpen = !memMoreOpen;
       paintMemory();
@@ -1673,6 +1882,16 @@
     void readMemoryRaw().then(function (raw) {
       if (closed) return;
       mem = normalizeMemory(raw);
+      /* 记忆文件里存着她叫什么 —— 换机器打开也还是那个名字 */
+      if (mem.petName && mem.petName !== petName) {
+        petName = mem.petName;
+        saveName(petName);
+        paintName();
+        render();
+      } else if (!mem.petName) {
+        mem.petName = petName;
+        scheduleMemorySave();
+      }
       if (mem.topics.length > 0 || mem.rounds > 0) {
         affinity = Math.max(affinity, mem.affinity || 0);
         writePrefs(AFFINITY_KEY, affinity);
