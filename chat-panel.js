@@ -42,6 +42,7 @@
   var THEME_LABEL = { light: '浅蓝', night: '夜色', sakura: '樱粉' };
   /* 斜杠快捷指令：一条消息替代一长句，点一下就发 */
   var QUICK = [
+    { key: '位置', emoji: '📍', text: '', special: 'pos' },
     { key: '摸头', emoji: '🫳', text: '来，摸摸头～' },
     { key: '投喂', emoji: '🍰', text: '给你带了小蛋糕，张嘴～' },
     { key: '抱抱', emoji: '🫂', text: '过来抱一下。' },
@@ -247,6 +248,7 @@
     '.dsh-maid-pos[data-on="1"]{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}',
     '.dsh-maid-pos .dsh-maid-slash-item{justify-content:center;padding:8px 4px;font-size:12px}',
     '.dsh-maid-pos .dsh-maid-slash-item[data-wide="1"]{grid-column:1 / -1;color:var(--dsw-alias-text-secondary)}',
+    '.dsh-maid-watch[data-hidden="1"]{display:none}',
     /* 记忆条：一行字，点开是话题清单 */
     '.dsh-maid-memor{flex:0 0 auto;padding:10px 12px 2px;cursor:pointer}',
     '.dsh-maid-memor-text{font-size:11.5px;color:rgba(40,70,130,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -779,7 +781,11 @@
     zoomChip.title = '只看屏幕中间那一块（字会清楚很多）';
     var posChip = node('button', 'dsh-maid-watch', '位置');
     posChip.type = 'button';
-    posChip.title = '让她去哪：九宫格点一下她就走过去';
+    posChip.title = '让她去哪：九宫格点一下她就走过去（按 / 也能调出来）';
+    /* 工具行保持干净：位置入口收进「/」快捷词里，功能一点没少，只是不占地方 */
+    posChip.setAttribute('data-hidden', '1');
+    posChip.setAttribute('aria-hidden', 'true');
+    posChip.tabIndex = -1;
     var hintEl = node('div', 'dsh-maid-hint', HINT_TEXT);
     tools.appendChild(retryBtn);
     tools.appendChild(watchChip);
@@ -1139,7 +1145,7 @@
         btn.type = 'button';
         if (i === slashSel) btn.setAttribute('data-sel', '1');
         btn.appendChild(node('span', '', item.emoji));
-        btn.appendChild(node('span', 'dsh-maid-slash-text', item.text));
+        btn.appendChild(node('span', 'dsh-maid-slash-text', item.text || ('打开' + item.key)));
         btn.appendChild(node('span', 'dsh-maid-slash-key', '/' + item.key));
         (function (captured) {
           btn.addEventListener('mousedown', function (e) {
@@ -1227,6 +1233,8 @@
     function runQuick(item) {
       if (!item) return;
       closeSlash();
+      /* 特殊项：不发送文字，直接开对应的浮层（位置九宫格） */
+      if (item.special === 'pos') { openPos(); return; }
       input.value = item.text;
       autosize();
       void send();

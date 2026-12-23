@@ -527,6 +527,7 @@
     step('pos-grid', function () {
       var chip = chipByText('位置');
       window.__report.posChipFound = !!chip;
+      window.__report.posChipHidden = chip ? (getComputedStyle(chip).display === 'none') : null;
       if (chip) chip.click();
       var box = document.querySelector('.dsh-maid-pos');
       var items = box ? box.querySelectorAll('.dsh-maid-slash-item') : [];
@@ -550,6 +551,28 @@
     });
   }, 22390);
 
+  /* 11d) 位置入口收进「/」：打斜杠选「位置」应该弹出九宫格，而不是发一句话 */
+  setTimeout(function () {
+    step('slash-pos-open', function () {
+      var inp = q('.dsh-maid-input');
+      inp.value = '/';
+      inp.dispatchEvent(new Event('input'));
+    });
+  }, 22430);
+  setTimeout(function () {
+    step('slash-pos-pick', function () {
+      var items = document.querySelectorAll('.dsh-maid-slash .dsh-maid-slash-item');
+      var hit = null;
+      for (var i = 0; i < items.length; i += 1) {
+        if (/打开位置/.test(items[i].textContent)) hit = items[i];
+      }
+      window.__report.slashPosFound = !!hit;
+      if (hit) hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      var box = document.querySelector('.dsh-maid-pos');
+      window.__report.slashPosOpened = !!(box && box.getAttribute('data-on') === '1');
+    });
+  }, 22480);
+
   /* 9) 关闭 */
   setTimeout(function () {
     step('close', function () {
@@ -561,7 +584,7 @@
       window.__report.closedCallback = !!window.__closed;
       window.__report.rootGone = !root();
     });
-  }, 22300);
+  }, 22560);
 </script>
 </body>
 </html>
