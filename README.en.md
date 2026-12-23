@@ -28,6 +28,7 @@ This patch swaps `PetShared.mountChatDialog` for a persistent panel and adds wha
 | Global hotkey | — | **`Ctrl+Shift+L`**, works from anywhere |
 | Sees your screen | — | **`👁` look**, **crop picker** (5 regions at native pixels), **watch mode** |
 | Memory | — | **callsign, topics, affinity in a JSON file** — survives restarts |
+| Walks to you | — | **9-cell position pad** (or just say “go to the middle”); real walk cycle, feet in sync |
 | Testable | — | ships an **offline harness** |
 
 ## Install

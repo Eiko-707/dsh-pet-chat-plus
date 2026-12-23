@@ -246,6 +246,7 @@
     /* 位置浮层：五个角按钮排成网格，点一下就过去 */
     '.dsh-maid-pos[data-on="1"]{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}',
     '.dsh-maid-pos .dsh-maid-slash-item{justify-content:center;padding:8px 4px;font-size:12px}',
+    '.dsh-maid-pos .dsh-maid-slash-item[data-wide="1"]{grid-column:1 / -1;color:var(--dsw-alias-text-secondary)}',
     /* 记忆条：一行字，点开是话题清单 */
     '.dsh-maid-memor{flex:0 0 auto;padding:10px 12px 2px;cursor:pointer}',
     '.dsh-maid-memor-text{font-size:11.5px;color:rgba(40,70,130,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -778,7 +779,7 @@
     zoomChip.title = '只看屏幕中间那一块（字会清楚很多）';
     var posChip = node('button', 'dsh-maid-watch', '位置');
     posChip.type = 'button';
-    posChip.title = '让她去哪：左上 / 右上 / 左下 / 右下 / 回家';
+    posChip.title = '让她去哪：九宫格点一下她就走过去';
     var hintEl = node('div', 'dsh-maid-hint', HINT_TEXT);
     tools.appendChild(retryBtn);
     tools.appendChild(watchChip);
@@ -797,13 +798,18 @@
     var slashBox = node('div', 'dsh-maid-slash');
     foot.appendChild(slashBox);
 
-    /* 位置浮层：不靠说话，点哪个角她走哪个角 */
+    /* 位置浮层：九宫格，点哪块她去哪块 —— 不用背措辞，也不用限定在四个角 */
     var POS_ITEMS = [
       { kind: 'tl', label: '左上' },
+      { kind: 'tc', label: '上中' },
       { kind: 'tr', label: '右上' },
+      { kind: 'ml', label: '左中' },
+      { kind: 'mc', label: '正中' },
+      { kind: 'mr', label: '右中' },
       { kind: 'bl', label: '左下' },
+      { kind: 'bc', label: '下中' },
       { kind: 'br', label: '右下' },
-      { kind: 'home', label: '回家' }
+      { kind: 'home', label: '回家', wide: true }
     ];
     var posBox = node('div', 'dsh-maid-slash dsh-maid-pos');
     for (var pi = 0; pi < POS_ITEMS.length; pi += 1) {
@@ -811,6 +817,7 @@
         var btn = node('button', 'dsh-maid-slash-item');
         btn.type = 'button';
         btn.textContent = item.label;
+        if (item.wide) btn.setAttribute('data-wide', '1');
         btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
         btn.addEventListener('click', function () {
           closePos();
@@ -1239,7 +1246,7 @@
       /* 先在渲染端走过去（播走路素材 + 自己插值窗口），**到位之后**再把位置同步给宿主，
          这样宿主回的那条位移指令落地时她已经在那儿了，不会两套驱动互相拉。
          本地走不动（拿不到 sprite / 尺寸）时才直接委托宿主。 */
-      var corner = CORNERS[kind];
+      var corner = posOf(kind);
       var syncHost = function (fallback) {
         if (!corner) return;
         hostMove(corner.x, corner.y, petIdOf(), opts.surface || 'desktop').then(function (res) {
@@ -1260,7 +1267,7 @@
         syncHost(false);
       });
       dbg('applyAct kind=' + kind + ' local=' + local + ' ' + spriteInfo());
-      if (local) { followFor(3600); return; }
+      if (local) { followFor(5000); return; }
       syncHost(true);
     }
     function petIdOf() {
@@ -2095,14 +2102,35 @@
     bl: { x: 0.12, y: 0.86, label: '左下角' },
     br: { x: 0.88, y: 0.86, label: '右下角' }
   };
+  /* 九宫格：面板上点哪块她就去哪块，也可以直接说「去中间」「去左边」。 */
+  var POS_MAP = {
+    tl: { x: 0.12, y: 0.14, label: '左上' },
+    tc: { x: 0.5, y: 0.12, label: '上中' },
+    tr: { x: 0.88, y: 0.14, label: '右上' },
+    ml: { x: 0.12, y: 0.5, label: '左中' },
+    mc: { x: 0.5, y: 0.5, label: '正中' },
+    mr: { x: 0.88, y: 0.5, label: '右中' },
+    bl: { x: 0.12, y: 0.86, label: '左下' },
+    bc: { x: 0.5, y: 0.88, label: '下中' },
+    br: { x: 0.88, y: 0.86, label: '右下' }
+  };
+  function posOf(kind) {
+    return Object.prototype.hasOwnProperty.call(POS_MAP, kind) ? POS_MAP[kind] : null;
+  }
   var MOVE_AWAY = ['角落', '一边去', '一边待', '边上', '旁边', '躲起来', '躲一边', '别挡', '不挡', '让开',
     '走开', '挪开', '闪开', '待着去', '站好', '去那边', '别吵', '安静待', '别晃'];
   var MOVE_BACK = ['回来', '过来', '回原位', '回到原位', '回原来', '别跑', '过来抱'];
+  /* 方位词 → 九宫格。先判「上/下 + 左/右」的组合，再判单轴。 */
   function explicitCorner(text) {
     if (/左上/.test(text)) return 'tl';
     if (/右上/.test(text)) return 'tr';
     if (/左下/.test(text)) return 'bl';
     if (/右下/.test(text)) return 'br';
+    if (/中间|正中|中央|中心|屏幕中/.test(text)) return 'mc';
+    if (/上边|上边儿|上方|上面|顶部|最上面|靠上/.test(text)) return 'tc';
+    if (/下边|下边儿|下方|下面|底部|最下面|靠下|任务栏/.test(text)) return 'bc';
+    if (/左边|左面|左侧|靠左|最左/.test(text)) return 'ml';
+    if (/右边|右面|右侧|靠右|最右/.test(text)) return 'mr';
     return null;
   }
   function spriteCenter(sprite) {
@@ -2130,7 +2158,7 @@
     return best;
   }
   function movePetTo(key, sprite) {
-    var c = CORNERS[key];
+    var c = posOf(key);
     if (!c) return false;
     var s = sprite || currentSprite();
     if (!s || typeof s.moveToCenter !== 'function') return false;
@@ -2142,69 +2170,142 @@
       return false;
     }
   }
-  /* 挑一个"走位"素材：dsh-pet 的动画全是 webm 视频，moves.actions 里就是走路动作
-     （本机是 螃蟹走路 / 原地漂浮踏步 / 原地左转奔跑）。优先挑名字带"走"的，其余随机。 */
-  function pickMoveAnim(sprite) {
+  /* 走位素材的节奏参数。dsh-pet 的动画是 10.042 秒的 webm，前后各留 lead/tail 秒原地不动，
+     中间 travel 秒走完 minDist~maxDist 像素 —— 所以它的"设计速度"可以算出来：
+     按设计速度走，脚才贴地。之前固定 240 px/s（比它快四倍多），看着就是在溜冰。 */
+  function moveMeta(sprite, name) {
     try {
       var moves = sprite.animations && sprite.animations.moves;
+      var def = (moves && moves.default) || {};
       var actions = (moves && moves.actions) || [];
-      if (!actions.length) return null;
-      var walk = [];
-      for (var i = 0; i < actions.length; i++) {
-        if (actions[i] && /走|walk/i.test(String(actions[i].name || ''))) walk.push(actions[i].name);
+      var p = {};
+      for (var i = 0; i < actions.length; i += 1) {
+        if (actions[i] && actions[i].name === name) { p = actions[i].params || {}; break; }
       }
-      var pool = walk.length ? walk : actions.map(function (a) { return a && a.name; });
-      return pool[Math.floor(Math.random() * pool.length)] || null;
+      var lead = p.leadSec !== undefined ? p.leadSec : (def.leadSec !== undefined ? def.leadSec : 2);
+      var tail = p.tailSec !== undefined ? p.tailSec : (def.tailSec !== undefined ? def.tailSec : 2);
+      var min = p.minDist !== undefined ? p.minDist : (def.minDist !== undefined ? def.minDist : 60);
+      var max = p.maxDist !== undefined ? p.maxDist : (def.maxDist !== undefined ? def.maxDist : 240);
+      var travelSec = Math.max(0.4, 10.042 - lead - tail);
+      return { name: name, lead: lead, tail: tail, speed: ((min + max) / 2) / travelSec };
     } catch (e) { return null; }
   }
-  /* 走过去：**播走路素材 + 自己插值窗口位移**，而不是整体滑过去。
-     dsh-pet 内置的漫游驱动（startMoveDrive）只沿 X 轴插值、落点还是随机的，
-     去角落要 X/Y 一起变，所以这里自己走，动画仍旧用它自己的素材。
-     走完调 handleEnded() 把走路段收掉、回到待机，否则她会原地走很久。 */
-  function walkPetTo(key, sprite, onArrive) {
-    var c = CORNERS[key];
+  /* 按距离挑素材。她是侧视图，任何方向在画面上都只能"侧着走"，所以不必按方向挑；
+     真正要紧的是**脚步节奏和窗口速度匹配**：近了用走，远了用跑，速度差靠 playbackRate 补。 */
+  function pickMoveAnim(sprite, dx, dy, dist) {
+    try {
+      var actions = (sprite.animations && sprite.animations.moves && sprite.animations.moves.actions) || [];
+      var names = [];
+      for (var i = 0; i < actions.length; i += 1) {
+        if (actions[i] && actions[i].name) names.push(actions[i].name);
+      }
+      if (!names.length) return null;
+      var find = function (re) {
+        for (var j = 0; j < names.length; j += 1) { if (re.test(names[j])) return names[j]; }
+        return null;
+      };
+      if (dist > 260) return find(/奔跑|跑/) || find(/走/) || names[0];
+      return find(/走/) || find(/奔跑/) || names[0];
+    } catch (e) { return null; }
+  }
+  /* 走过去：播它自己的走位素材，窗口按**素材的设计速度**跟着走（脚贴地），
+     距离长了按比例提 playbackRate（素材整体加速，节奏仍然是它的），最多 2.6 倍。 */
+  function walkPetTo(kind, sprite, onArrive) {
+    var c = posOf(kind);
     var s = sprite || currentSprite();
     if (!c || !s) return false;
-    if (typeof s.sendBounds !== 'function' || typeof s.moveToCenter !== 'function') return movePetTo(key, s);
+    if (typeof s.sendBounds !== 'function' || typeof s.moveToCenter !== 'function') {
+      /* 拿不到可插值的位移接口：直接滑过去，但**到位回调不能丢**，否则宿主位置不会同步 */
+      var flat0 = movePetTo(kind, s);
+      if (flat0 && onArrive) { try { onArrive(); } catch (e0) { } }
+      return flat0;
+    }
     var W = 0, H = 0;
     try { if (typeof VIEW !== 'undefined' && VIEW && VIEW.w && VIEW.h) { W = VIEW.w; H = VIEW.h; } } catch (e) { }
-    if (!W || !H) { var flat = movePetTo(key, s); if (flat && onArrive) onArrive(); return flat; } /* 拿不到工作区尺寸就退回直滑 */
+    if (!W || !H) {
+      var flat = movePetTo(kind, s);
+      if (flat && onArrive) onArrive();
+      return flat; /* 拿不到工作区尺寸就退回直滑 */
+    }
     var hw = s.halfW || 0, hh = s.halfH || 0;
     var sx = s.pos.x + hw, sy = s.pos.y + hh;
     var tx = c.x * W, ty = c.y * H;
     var dx = tx - sx, dy = ty - sy;
     var dist = Math.sqrt(dx * dx + dy * dy);
     if (!isFinite(dist) || dist < 10) { if (onArrive) onArrive(); return true; }
-    var dur = Math.max(900, Math.min(3200, (dist / 240) * 1000)); /* 约 240 px/s，夹在 0.9~3.2 秒 */
+    var animName = pickMoveAnim(s, dx, dy, dist);
+    var meta = animName ? moveMeta(s, animName) : null;
+    var designed = meta && isFinite(meta.speed) && meta.speed > 1 ? meta.speed : 26;
+    /* 目标：整体用时 1.2~6 秒（太快像瞬移，太慢让人等），速度差全交给 playbackRate，
+       这样脚步频率始终跟着实际速度走，不会出现"脚在原地滑"的观感。 */
+    var totalSec = Math.max(1.2, Math.min(6.0, dist / 160));
+    var want = dist / totalSec;
+    var rate = Math.max(0.8, Math.min(3.2, want / designed));
+    var speed = designed * rate;
+    var dur = (dist / speed) * 1000;
+    var fade = Math.min(260, dur * 0.25);
+    /* 匀速中段 + 两端各 fade 毫秒加速/减速：位移曲线在两端是抛物线，中间斜率恒定 */
+    var at = function (t) {
+      if (t <= 0) return 0;
+      if (t >= dur) return 1;
+      if (t < fade) return (t * t) / (2 * fade * dur);
+      if (t > dur - fade) { var u = dur - t; return 1 - (u * u) / (2 * fade * dur); }
+      return (fade / 2 + (t - fade)) / dur;
+    };
     try {
       s.stopMove(); /* 停掉内置漫游/弹簧，别和这两条腿抢窗口 */
-      var anim = pickMoveAnim(s);
-      if (anim && typeof s.switchTo === 'function') {
+      if (animName && typeof s.switchTo === 'function') {
         s.facing = dx >= 0 ? 'right' : 'left'; /* facing 必须在 switchTo 之前：它在 onReady 里贴 scaleX(-1) */
-        s.switchTo(anim, true);
+        s.switchTo(animName, true);
       }
       s.walkToken = (s.walkToken || 0) + 1;
       var token = s.walkToken;
+      /* 只循环"在走"的那一段：素材前后各留 lead/tail 秒的起步/收势（奔跑那条 tail 长达 4.8 秒，
+         整段循环会让一半时间都在收势，看着像站着不动），所以播到 dur-tail 就跳回 lead。 */
+      var seg = function (el) {
+        if (!el || !meta) return;
+        var total = el.duration;
+        if (!isFinite(total) || total <= 0) total = 10.042;
+        var end = total - meta.tail;
+        if (end <= meta.lead + 0.1) return;
+        var ct = el.currentTime;
+        if (ct >= end || ct < meta.lead - 0.05) {
+          try { el.currentTime = meta.lead; } catch (e1) { }
+        }
+      };
+      /* 素材循环播 + 按 rate 加速：loop 开着做兜底，免得中途 ended 掉回待机 */
+      var tune = function () {
+        var el = s.front === 0 ? s.videoA : s.videoB;
+        if (!el) return;
+        try { el.loop = true; el.playbackRate = rate; } catch (e2) { }
+        seg(el);
+      };
+      tune();
+      setTimeout(tune, 120);
+      setTimeout(tune, 400);
       var t0 = performance.now();
       var step = function () {
         if (s.walkToken !== token) return; /* 被新的走动/拖动接管 */
-        if (s.dragState && s.dragState.active) { s.walkToken++; return; }
-        var p = Math.min((performance.now() - t0) / dur, 1);
-        var e2 = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; /* easeInOut：起步收尾都软 */
-        s.sendBounds(sx - hw + dx * e2, sy - hh + dy * e2);
-        if (p < 1) { requestAnimationFrame(step); return; }
+        if (s.dragState && s.dragState.active) { s.walkToken += 1; return; }
+        var t = performance.now() - t0;
+        var k = at(t);
+        seg(s.front === 0 ? s.videoA : s.videoB);
+        s.sendBounds(sx - hw + dx * k, sy - hh + dy * k);
+        if (t < dur) { requestAnimationFrame(step); return; }
         s.sendBounds(tx - hw, ty - hh);
         s.customPos = { rx: c.x, ry: c.y };
-        try { if (typeof s.handleEnded === 'function') s.handleEnded(); } catch (e3) { /* 收尾失败不影响到位 */ }
-        /* 到位之后才通知外面（同步宿主位置）——提前发会让宿主再回一条同类位移指令，
-           两套驱动同时拉窗口，走起来会一抖一抖。 */
-        if (onArrive) { try { onArrive(); } catch (e4) { /* 通知失败不影响已经到位 */ } }
+        var el2 = s.front === 0 ? s.videoA : s.videoB;
+        try { if (el2) { el2.loop = false; el2.playbackRate = 1; } } catch (e3) { }
+        try { if (typeof s.handleEnded === 'function') s.handleEnded(); } catch (e4) { }
+        /* 到位之后才通知外面（同步宿主位置）：提前发会让宿主再回一条同类位移指令，
+           两套驱动同时拉窗口，走起来一抖一抖。 */
+        if (onArrive) { try { onArrive(); } catch (e5) { } }
       };
       requestAnimationFrame(step);
       return true;
     } catch (e) {
       console.warn('[dsh-maid-chat] 走过去失败，退回直滑', e);
-      var back = movePetTo(key, s);
+      var back = movePetTo(kind, s);
       if (back && onArrive) onArrive();
       return back;
     }
@@ -2287,6 +2388,11 @@
     hostMove: hostMove,
     spriteInfo: spriteInfo,
     corners: CORNERS,
+    posMap: POS_MAP,
+    posOf: posOf,
+    walkTo: walkPetTo,
+    pickMoveAnim: pickMoveAnim,
+    moveMeta: moveMeta,
     dbg: dbg
   };
 

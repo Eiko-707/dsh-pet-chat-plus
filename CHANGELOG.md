@@ -1,4 +1,29 @@
-﻿# 更新日志
+# 更新日志
+
+## 2.7.0
+
+### 新增
+- **位置面板改成九宫格**：左上 / 上中 / 右上 / 左中 / 正中 / 右中 / 左下 / 下中 / 右下，加一个「回家」。
+  想去哪点哪，不再只有四个角、也不用记措辞。
+- **说话也能指定中间位置**：新增「中间 / 正中 / 中央 / 上面 / 下面 / 左边 / 右边 / 任务栏」等方位词，
+  说「去屏幕中间」她就走到正中。
+
+### 修复
+- **走路像溜冰（看着假）**：原来固定按 240 px/s 拉窗口，而 dsh-pet 走位素材的设计速度只有
+  24.8（螃蟹走路）/ 63（原地左转奔跑）px/s —— 窗口比脚快四倍，观感就是原地滑行。
+  现在按素材的设计速度算时间，距离远了用 `playbackRate` 按比例加速（上限 3.2×），
+  脚步频率与窗速始终匹配。
+- **只循环「在走」的那一段**：素材前后各留 lead/tail 秒起步/收势（奔跑那条 tail 长达 4.8 秒），
+  整段循环会有一半时间看着像站着不动；现在播到 `duration - tail` 就跳回 `lead`。
+- 位置面板的宿主同步补上九宫格坐标（之前只认四个角），并且「拿不到插值接口」的兜底分支
+  不再漏掉到位回调。
+
+### 测试
+- harness 全绿：`posChipFound=true`、`posCells=10`、点「正中」→ `posGridTarget=[0.5,0.5]`、
+  `posGridHost=[0.5,0.5]`、`movedAway=true`、`fallbackCorner=[0.88,0.86]`、`rootGone=true`。
+- 真机（窗口矩形逐帧 + 调试日志）：
+  `SEG plan bl anim=原地左转奔跑 speed=63.0` → `SEG arrived bl dt=7072ms pos=-26,787`；
+  `arrived mc dt=4714ms pos=622,403`；`arrived tr dt=4715ms pos=1271,19`。
 
 ## 2.6.0
 
@@ -18,9 +43,9 @@
 ### 修复
 - **对话窗开着时宠物完全动不了**（拖动、抛掷、宿主 /position 全部无效）。
   根因：dsh-pet 的 sprite.js:183 每次窗口位移都会回调
-  	his.chatMount?.refreshLayout()，而重写的对话窗没有实现这个方法，
+  this.chatMount?.refreshLayout()，而重写的对话窗没有实现这个方法，
   于是 sendBounds 在真正移动窗口前抛 TypeError——宠物内部坐标变了，窗口一次都没挪。
-  现在返回对象补上 efreshLayout()（跟着窗口重新排版对话窗）。
+  现在返回对象补上 refreshLayout()（跟着窗口重新排版对话窗）。
 
 ### 改进
 - 走动改为**双通道同时发**：本地 sprite.moveToCenter 立即生效，同时 POST 宿主 /position
@@ -28,7 +53,7 @@
 
 ### 测试
 - 真机（对话窗打开状态下，模拟点击「位置 → 左上」）：
-  pplyAct kind=tl local=true → hostMove ok=true → 窗口 990,-209 → -257,-290。
+  applyAct kind=tl local=true → hostMove ok=true → 窗口 990,-209 → -257,-290。
 ## 2.5.1
 
 ### 新增

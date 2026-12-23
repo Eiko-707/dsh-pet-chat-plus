@@ -515,6 +515,41 @@
     });
   }, 22260);
 
+  /* 11c) 位置面板九宫格：点「正中」她就该去 (0.5, 0.5)；九宫格共 9 格 + 回家 */
+  function chipByText(txt) {
+    var all = document.querySelectorAll('.dsh-maid-watch');
+    for (var i = 0; i < all.length; i += 1) {
+      if (String(all[i].textContent).trim() === txt) return all[i];
+    }
+    return null;
+  }
+  setTimeout(function () {
+    step('pos-grid', function () {
+      var chip = chipByText('位置');
+      window.__report.posChipFound = !!chip;
+      if (chip) chip.click();
+      var box = document.querySelector('.dsh-maid-pos');
+      var items = box ? box.querySelectorAll('.dsh-maid-slash-item') : [];
+      window.__report.posCells = items.length;
+      var target = null;
+      for (var i = 0; i < items.length; i += 1) {
+        if (String(items[i].textContent).trim() === '正中') target = items[i];
+      }
+      window.__report.posMidFound = !!target;
+      window.__movedTo = null;
+      if (target) target.click();
+    });
+  }, 22285);
+  setTimeout(function () {
+    step('pos-grid-check', function () {
+      window.__report.posGridTarget = window.__movedTo ? [window.__movedTo.x, window.__movedTo.y] : null;
+      window.__report.posGridWorked = !!(window.__movedTo && window.__movedTo.x === 0.5 && window.__movedTo.y === 0.5);
+      var host = window.__hostMoves || [];
+      var last = host.length ? host[host.length - 1] : null;
+      window.__report.posGridHost = last ? [last.x, last.y] : null;
+    });
+  }, 22390);
+
   /* 9) 关闭 */
   setTimeout(function () {
     step('close', function () {
