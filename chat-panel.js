@@ -1183,12 +1183,46 @@
       })();
     }
     function applyAct(kind) {
-      var moved = kind === 'home' ? petGoHome() : movePetTo(kind);
-      if (!moved) {
-        flash('这个窗挪不动她（没找到宠物本体）');
+      if (kind === 'home') {
+        if (petGoHome()) { followFor(300); return; }
+        flash('回不去原位（没找到宠物本体）');
         return;
       }
-      followFor(kind === 'home' ? 260 : 1300);
+      var corner = CORNERS[kind];
+      if (!corner) return;
+      /* 优先走宿主自己的 /position 通道——和右键菜单「回到初始位置」同一条路径，
+         它还会做 surface/lock 校验，比在渲染端硬调 sprite 稳。失败了再退回本地位移。 */
+      hostMove(corner.x, corner.y).then(function (res) {
+        if (closed) return;
+        if (res.ok) { followFor(1300); return; }
+        if (movePetTo(kind)) { followFor(1300); return; }
+        flash('走不过去：' + (res.message || '宿主和本地都没成功'));
+      });
+    }
+    /* 宿主位移接口：POST <prefix>/position?pet=<id>&surface=desktop  {x,y,mode,duration}
+       见 dsh-pet 的 decidePosition：x/y 会被 clamp 到 0..1，line 模式必须带非负 duration。 */
+    function hostMove(x, y) {
+      var sprite = currentSprite();
+      var petId = (sprite && sprite.pet && sprite.pet.id) || opts.petId || 'main';
+      var base = typeof BASE === 'string' ? BASE : '';
+      var url = base + '/position?pet=' + encodeURIComponent(petId) + '&surface=' +
+        encodeURIComponent(opts.surface || 'desktop');
+      try {
+        return fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ x: x, y: y, mode: 'line', duration: 1100 })
+        }).then(function (res) {
+          return res.json().catch(function () { return null; });
+        }).then(function (raw) {
+          if (raw && raw.ok === true) return { ok: true };
+          return { ok: false, message: (raw && (raw.message || raw.reason)) || '宿主返回异常' };
+        }).catch(function (e) {
+          return { ok: false, message: String((e && e.message) || e) };
+        });
+      } catch (e) {
+        return Promise.resolve({ ok: false, message: String((e && e.message) || e) });
+      }
     }
 
     /* ---------------- 看屏幕 / 盯屏 ----------------

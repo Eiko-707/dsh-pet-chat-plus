@@ -152,6 +152,17 @@
     if (method === 'POST' && init && init.body) {
       try { window.__bodies.push(JSON.parse(init.body)); } catch (e) { /* ignore */ }
     }
+    if (u.indexOf('/position') >= 0) {
+      window.__hostMoves = window.__hostMoves || [];
+      var mv = {};
+      try { mv = JSON.parse(init.body); } catch (e) { mv = {}; }
+      window.__hostMoves.push(mv);
+      if (window.__failPosition) {
+        window.__failPosition = false;
+        return { json: async function () { return { ok: false, reason: 'bad-request', message: '假拒绝' }; } };
+      }
+      return { json: async function () { return { ok: true, x: mv.x, y: mv.y }; } };
+    }
     if (u.indexOf('/voice/hear') >= 0) {
       return { json: async function () { return { ok: true, text: '把窗户关一下' }; } };
     }
@@ -459,28 +470,50 @@
     });
   }, 21900);
 
-  /* 11b) 会走动：说“去角落”真的位移，说“回来”回原位 */
+  /* 11b) 会走动：说“去角落”→ 走宿主 /position 通道；说“回来”→ goHome() */
   setTimeout(function () {
     step('move-away', function () {
       var inp = q('.dsh-maid-input');
       inp.value = '你先去角落待着，我上课了';
       inp.dispatchEvent(new Event('input'));
       q('.dsh-maid-send').click();
-      window.__report.movedTo = window.__movedTo || null;
-      window.__report.movedAway = !!window.__movedTo;
     });
-  }, 22050);
+  }, 22000);
+  setTimeout(function () {
+    step('move-away-check', function () {
+      var moves = window.__hostMoves || [];
+      window.__report.hostMoveCount = moves.length;
+      window.__report.hostMove = moves.length ? moves[moves.length - 1] : null;
+      window.__report.movedAway = moves.length > 0;
+    });
+  }, 22100);
+  /* 宿主拒绝时退回本地位移 */
+  setTimeout(function () {
+    step('move-fallback', function () {
+      window.__failPosition = true;
+      window.__movedTo = null;
+      var inp = q('.dsh-maid-input');
+      inp.value = '去右下角待着';
+      inp.dispatchEvent(new Event('input'));
+      q('.dsh-maid-send').click();
+    });
+  }, 22150);
+  setTimeout(function () {
+    step('move-fallback-check', function () {
+      window.__report.localFallback = window.__movedTo || null;
+      window.__report.fallbackWorked = !!window.__movedTo;
+      window.__report.fallbackCorner = window.__movedTo ? [window.__movedTo.x, window.__movedTo.y] : null;
+    });
+  }, 22230);
   setTimeout(function () {
     step('move-back', function () {
-      window.__movedTo = null;
       var inp = q('.dsh-maid-input');
       inp.value = '回来吧';
       inp.dispatchEvent(new Event('input'));
       q('.dsh-maid-send').click();
       window.__report.homeCalled = (window.__homeCount || 0) > 0;
-      window.__report.movedAfterHome = !!window.__movedTo;
     });
-  }, 22150);
+  }, 22260);
 
   /* 9) 关闭 */
   setTimeout(function () {
