@@ -208,6 +208,19 @@ PetShared.mountChatDialog = mountChatPanel;
 
 > ⚠️ 升级或重装 dsh-pet 会覆盖 `node_modules` 里的文件，补丁随之失效。**重跑一次 `install.ps1` 即可**。
 
+### 想自己改这个文件的话，这两个接口别漏
+
+dsh-pet 会把对话窗句柄存成 `sprite.chatMount`，然后回调它：
+
+- `chatMount.el` —— 根节点（判定「焦点是否在窗里」用，决定宠物身上按 `M` 能不能说话）
+- `chatMount.refreshLayout()` —— **宠物窗口每挪一次都会调用**（见 `sprite.js:183` 的
+  `sendBounds`）。缺了它会抛 `TypeError`，后果非常迷惑：宠物内部坐标变了，但窗口一步都不动，
+  **表现为「对话窗开着时她完全不能移动」**（拖动、抛掷、宿主 `/position` 全废）。
+  这个 bug 真实存在过，2.5.2 修的就是它。
+
+另外根节点要带 `.dsh-pet-chat` 类名——`sprite/input.js` 按这个选择器登记可点区域，
+少了它窗口会「看得见、点不动」。
+
 ---
 
 ## 开发与测试
