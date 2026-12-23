@@ -6,6 +6,7 @@
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4a86ee)
 ![license](https://img.shields.io/badge/license-MIT-22a86a)
 ![deps](https://img.shields.io/badge/dependencies-0-f29915)
+[![ci](https://github.com/Eiko-707/dsh-pet-chat-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Eiko-707/dsh-pet-chat-plus/actions/workflows/ci.yml)
 
 原版宠物按 L 弹出的输入框，发完一句话窗口就关了，回复只在气泡里停留十几秒，聊两轮就找不到上文。
 这个补丁把那一个输入框换成一个**常驻的对话窗**——换掉头像、名字可改、有主题、有记忆，还能让她看你的屏幕——并且加了一批原版没有的东西。
