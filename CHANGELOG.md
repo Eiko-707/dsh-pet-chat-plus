@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2.7.2
+
+### 文档
+- 新增 **功能总览**（八组能力一张表），放在 README 最前面，想快速知道能干什么不用往下翻。
+- 新增 **[CREDITS.md](CREDITS.md)**：逐项列出用到的上游代码、美术素材、接口参考与致谢。
+- README 末尾新增「出处与致谢」，明确本项目是 dsh-pet 的补丁，并感谢 DeepSeek Harness 与 Cordis。
+- `README.en.md` 补 Credits 段。
+
 ## 2.7.1
 
 ### 变更

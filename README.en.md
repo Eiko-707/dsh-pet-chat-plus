@@ -85,3 +85,13 @@ npm test    # Electron harness: fake mic/AudioContext/fetch, full interaction as
 ## License
 
 [MIT](LICENSE). Not an official dsh-pet project; no telemetry.
+
+## Credits
+
+This project is a **patch on top of** [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) by **PC2005-cloud** (MIT).
+The pet window, renderer, sprite animations, the `/chat` and `/voice/hear` endpoints, and the pet artwork all come from
+that project; this repo only replaces its one-shot `PetShared.mountChatDialog` and adds one `require` plus two preload
+methods. The whale avatar here is hand-drawn SVG — no upstream image files are redistributed.
+
+Thanks also to **DeepSeek Harness** (host, MIT) and **Cordis** (plugin framework).
+Full per-item attribution in **[CREDITS.md](CREDITS.md)**.
