@@ -243,6 +243,9 @@
     '.dsh-maid-slash-item:hover{background:rgba(70,120,220,.1)}',
     '.dsh-maid-slash-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.dsh-maid-slash-key{flex:0 0 auto;font-size:10.5px;color:rgba(40,70,130,.45)}',
+    /* 位置浮层：五个角按钮排成网格，点一下就过去 */
+    '.dsh-maid-pos[data-on="1"]{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px}',
+    '.dsh-maid-pos .dsh-maid-slash-item{justify-content:center;padding:8px 4px;font-size:12px}',
     /* 记忆条：一行字，点开是话题清单 */
     '.dsh-maid-memor{flex:0 0 auto;padding:10px 12px 2px;cursor:pointer}',
     '.dsh-maid-memor-text{font-size:11.5px;color:rgba(40,70,130,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
@@ -773,10 +776,14 @@
     var zoomChip = node('button', 'dsh-maid-watch', '放大');
     zoomChip.type = 'button';
     zoomChip.title = '只看屏幕中间那一块（字会清楚很多）';
+    var posChip = node('button', 'dsh-maid-watch', '位置');
+    posChip.type = 'button';
+    posChip.title = '让她去哪：左上 / 右上 / 左下 / 右下 / 回家';
     var hintEl = node('div', 'dsh-maid-hint', HINT_TEXT);
     tools.appendChild(retryBtn);
     tools.appendChild(watchChip);
     tools.appendChild(zoomChip);
+    tools.appendChild(posChip);
     tools.appendChild(hintEl);
 
     foot.appendChild(attachBar);
@@ -789,6 +796,30 @@
     /* 斜杠快捷指令浮层：贴在输入框上方 */
     var slashBox = node('div', 'dsh-maid-slash');
     foot.appendChild(slashBox);
+
+    /* 位置浮层：不靠说话，点哪个角她走哪个角 */
+    var POS_ITEMS = [
+      { kind: 'tl', label: '左上' },
+      { kind: 'tr', label: '右上' },
+      { kind: 'bl', label: '左下' },
+      { kind: 'br', label: '右下' },
+      { kind: 'home', label: '回家' }
+    ];
+    var posBox = node('div', 'dsh-maid-slash dsh-maid-pos');
+    for (var pi = 0; pi < POS_ITEMS.length; pi += 1) {
+      (function (item) {
+        var btn = node('button', 'dsh-maid-slash-item');
+        btn.type = 'button';
+        btn.textContent = item.label;
+        btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        btn.addEventListener('click', function () {
+          closePos();
+          applyAct(item.kind);
+        });
+        posBox.appendChild(btn);
+      })(POS_ITEMS[pi]);
+    }
+    foot.appendChild(posBox);
 
     /* 取景选择浮层：点「放大」时弹出，选哪块就发哪块 */
     var pickBox = node('div', 'dsh-maid-slash dsh-maid-pick');
@@ -1113,6 +1144,7 @@
       }
       if (slashOpen) slashBox.setAttribute('data-on', '1');
       else slashBox.removeAttribute('data-on');
+      if (slashOpen) closePos();
     }
 
     function closeSlash() {
@@ -1123,6 +1155,7 @@
 
     var pickOpen = false;
     function openPick() {
+      closePos();
       pickOpen = true;
       hideTip(); /* 取景条和提示条抢同一块地方，先让位 */
       pickBox.setAttribute('data-on', '1');
@@ -1133,6 +1166,26 @@
       pickOpen = false;
       pickBox.removeAttribute('data-on');
       zoomChip.removeAttribute('data-on');
+    }
+
+    var posOpen = false;
+    function openPos() {
+      closeSlash();
+      closePick();
+      posOpen = true;
+      hideTip();
+      posBox.setAttribute('data-on', '1');
+      posChip.setAttribute('data-on', '1');
+    }
+    function closePos() {
+      if (!posOpen) return;
+      posOpen = false;
+      posBox.removeAttribute('data-on');
+      posChip.removeAttribute('data-on');
+    }
+    function togglePos() {
+      if (posOpen) closePos();
+      else openPos();
     }
 
     function syncSlash() {
@@ -1183,6 +1236,7 @@
       })();
     }
     function applyAct(kind) {
+      dbg('applyAct kind=' + kind);
       if (kind === 'home') {
         if (petGoHome()) { followFor(300); return; }
         flash('回不去原位（没找到宠物本体）');
@@ -1191,38 +1245,18 @@
       var corner = CORNERS[kind];
       if (!corner) return;
       /* 优先走宿主自己的 /position 通道——和右键菜单「回到初始位置」同一条路径，
-         它还会做 surface/lock 校验，比在渲染端硬调 sprite 稳。失败了再退回本地位移。 */
-      hostMove(corner.x, corner.y).then(function (res) {
+        它还会做 surface/lock 校验，比在渲染端硬调 sprite 稳。失败了再退回本地位移。 */
+      hostMove(corner.x, corner.y, petIdOf(), opts.surface || 'desktop').then(function (res) {
         if (closed) return;
+        dbg('hostMove result ok=' + res.ok + ' msg=' + (res.message || ''));
         if (res.ok) { followFor(1300); return; }
         if (movePetTo(kind)) { followFor(1300); return; }
         flash('走不过去：' + (res.message || '宿主和本地都没成功'));
       });
     }
-    /* 宿主位移接口：POST <prefix>/position?pet=<id>&surface=desktop  {x,y,mode,duration}
-       见 dsh-pet 的 decidePosition：x/y 会被 clamp 到 0..1，line 模式必须带非负 duration。 */
-    function hostMove(x, y) {
+    function petIdOf() {
       var sprite = currentSprite();
-      var petId = (sprite && sprite.pet && sprite.pet.id) || opts.petId || 'main';
-      var base = typeof BASE === 'string' ? BASE : '';
-      var url = base + '/position?pet=' + encodeURIComponent(petId) + '&surface=' +
-        encodeURIComponent(opts.surface || 'desktop');
-      try {
-        return fetch(url, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ x: x, y: y, mode: 'line', duration: 1100 })
-        }).then(function (res) {
-          return res.json().catch(function () { return null; });
-        }).then(function (raw) {
-          if (raw && raw.ok === true) return { ok: true };
-          return { ok: false, message: (raw && (raw.message || raw.reason)) || '宿主返回异常' };
-        }).catch(function (e) {
-          return { ok: false, message: String((e && e.message) || e) };
-        });
-      } catch (e) {
-        return Promise.resolve({ ok: false, message: String((e && e.message) || e) });
-      }
+      return (sprite && sprite.pet && sprite.pet.id) || opts.petId || 'main';
     }
 
     /* ---------------- 看屏幕 / 盯屏 ----------------
@@ -1924,6 +1958,7 @@
     lookBtn.addEventListener('click', function () { void takeLook(); });
     zoomChip.addEventListener('click', function () { if (pickOpen) closePick(); else openPick(); });
     watchChip.addEventListener('click', toggleWatch);
+    posChip.addEventListener('click', togglePos);
     exportBtn.addEventListener('click', exportChat);
     closeBtn.addEventListener('click', function () { close(); });
 
@@ -2119,6 +2154,61 @@
     }
     return '';
   }
+
+  /* 宿主位移接口：POST <prefix>/position?pet=<id>&surface=desktop  {x,y,mode,duration}
+     见 dsh-pet 的 decidePosition：x/y 会被 clamp 到 0..1，line 模式必须带非负 duration。 */
+  function hostMove(x, y, petId, surface) {
+    var base = typeof BASE === 'string' ? BASE : '';
+    var url = base + '/position?pet=' + encodeURIComponent(petId || 'main') + '&surface=' +
+      encodeURIComponent(surface || 'desktop');
+    dbg('hostMove POST ' + url);
+    try {
+      return fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ x: x, y: y, mode: 'line', duration: 1100 })
+      }).then(function (res) {
+        return res.json().catch(function () { return null; });
+      }).then(function (raw) {
+        if (raw && raw.ok === true) return { ok: true };
+        return { ok: false, message: (raw && (raw.message || raw.reason)) || '宿主返回异常' };
+      }).catch(function (e) {
+        return { ok: false, message: String((e && e.message) || e) };
+      });
+    } catch (e) {
+      return Promise.resolve({ ok: false, message: String((e && e.message) || e) });
+    }
+  }
+  /* 排障：渲染端写不了文件，交给主进程追加到 userData\dsh-maid-debug.log */
+  function dbg(text) {
+    try {
+      if (window.petBridge && typeof window.petBridge.debugLog === 'function') {
+        window.petBridge.debugLog(text);
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function spriteInfo() {
+    var s = currentSprite();
+    if (!s) return 'sprite=null';
+    var view = 'VIEW=none';
+    try {
+      if (typeof VIEW !== 'undefined' && VIEW) view = 'VIEW=' + VIEW.w + 'x' + VIEW.h;
+    } catch (e) { /* ignore */ }
+    var pos = 'pos=none';
+    try {
+      if (s.pos) pos = 'pos=' + Math.round(s.pos.x) + ',' + Math.round(s.pos.y);
+    } catch (e) { /* ignore */ }
+    var move = typeof s.moveToCenter === 'function' ? 'moveToCenter=yes' : 'moveToCenter=no';
+    return 'sprite=ok pet=' + ((s.pet && s.pet.id) || '?') + ' ' + view + ' ' + pos + ' ' + move;
+  }
+  /* 自测入口：供 TMP 排障块 / 控制台调用，正常路径不用 */
+  S.__dmcTest = {
+    actOnText: actOnText,
+    hostMove: hostMove,
+    spriteInfo: spriteInfo,
+    corners: CORNERS,
+    dbg: dbg
+  };
 
   window.addEventListener('dsh-maid-hotkey', function () {
     var sprite = currentSprite();
