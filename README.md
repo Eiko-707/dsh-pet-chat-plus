@@ -105,7 +105,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ## 她会记得你
 
 亲密度、聊过的话题、你对她的称呼、第一次见面和最后一次说话的时间，全部落在
-`%APPDATA%\dsh-pet\dsh-maid-memory.json`（macOS / Linux 是对应的 userData 目录）。
+`%APPDATA%\dsh-pet-electron-helper\dsh-maid-memory.json`（macOS / Linux 是对应的 userData 目录）。
 **不依赖网页 localStorage**，所以：
 
 - 换个窗口、重启 DSH、甚至重装插件，她都还记得你；

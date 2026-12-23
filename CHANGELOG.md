@@ -7,7 +7,7 @@
   主进程 `globalShortcut` 注册，转发 `toolbar:toggle` 给宠物窗，和"悬停按 L"进同一个抽屉；
   再按一次收起。（新增 `maid-main.js`，`main.js` 末尾只多一行 `require`。）
 - **记忆外置**：亲密度、聊过的话题、她对你的称呼、首次/最近见面时间，存成
-  `%APPDATA%\dsh-pet\dsh-maid-memory.json`（`app.getPath('userData')`）。
+  `%APPDATA%\dsh-pet-electron-helper\dsh-maid-memory.json`（`app.getPath('userData')`）。
   - 开窗自动注入上下文：`（之前聊过：…；你平时叫我「小林」；我们已经聊了 12 句。`
   - 副标题变成 `Lv.8 · 聊过 18 句 · 记得 2 个话题`，点它展开完整记忆。
   - 说一句「以后叫我老王」就会改称呼并提示 `记住啦，以后叫你「老王」`。

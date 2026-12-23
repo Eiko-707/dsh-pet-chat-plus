@@ -49,7 +49,7 @@ Uninstall with `.\uninstall.ps1`.
 ## Memory
 
 Affinity, discussed topics, the callsign she uses for you, first-met and last-seen timestamps live in
-`<userData>/dsh-maid-memory.json` (e.g. `%APPDATA%\dsh-pet\dsh-maid-memory.json` on Windows).
+`<userData>/dsh-maid-memory.json` (e.g. `%APPDATA%\dsh-pet-electron-helper\dsh-maid-memory.json` on Windows).
 It is injected into the context when the panel opens, so she remembers you across restarts and reinstalls.
 Say "call me boss" and she will adopt it. Delete the file to start over.
 
