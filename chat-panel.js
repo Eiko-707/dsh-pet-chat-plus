@@ -33,6 +33,7 @@
   /* ---- 本项目的“独特功能”用到的常量 ---- */
   var THEME_KEY = 'dsh-maid-chat/theme-v1';
   var AFFINITY_KEY = 'dsh-maid-chat/affinity-v1';
+  var MEMORY_KEY = 'dsh-maid-chat/memory-v1';
   var THEMES = ['light', 'night', 'sakura'];
   var THEME_LABEL = { light: '浅蓝', night: '夜色', sakura: '樱粉' };
   /* 斜杠快捷指令：一条消息替代一长句，点一下就发 */
@@ -224,6 +225,13 @@
     '.dsh-maid-slash-item:hover{background:rgba(70,120,220,.1)}',
     '.dsh-maid-slash-text{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
     '.dsh-maid-slash-key{flex:0 0 auto;font-size:10.5px;color:rgba(40,70,130,.45)}',
+    /* 记忆条：一行字，点开是话题清单 */
+    '.dsh-maid-memor{flex:0 0 auto;padding:10px 12px 2px;cursor:pointer}',
+    '.dsh-maid-memor-text{font-size:11.5px;color:rgba(40,70,130,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.dsh-maid-memor-more{display:none;margin-top:6px;font-size:11px;line-height:1.55;color:rgba(40,70,130,.55);white-space:pre-wrap}',
+    '.dsh-maid-memor[data-open="1"] .dsh-maid-memor-more{display:block}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-memor-text{color:rgba(180,200,235,.6)}',
+    '.dsh-maid-chat[data-theme="night"] .dsh-maid-memor-more{color:rgba(180,200,235,.5)}',
 
     /* ---------------- 看屏幕 / 盯屏 ---------------- */
     '.dsh-maid-iconbtn[data-on="1"]{background:rgba(60,190,130,.2);color:#166b47}',
@@ -413,6 +421,63 @@
     try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 无痕模式忽略 */ }
   }
 
+  /* ---------------- 记忆（小 JSON：亲密度 / 称呼 / 聊过的话题） ----------------
+   * 优先落盘到 Electron userData 下的 dsh-maid-memory.json（走 preload 桥），
+   * 拿不到桥（比如别的宿主）就退回 localStorage —— 功能不丢，只是不可移植。 */
+  var MEMORY_VERSION = 1;
+  var TOPIC_LIMIT = 8;
+
+  function blankMemory() {
+    return {
+      version: MEMORY_VERSION,
+      firstMet: null,
+      lastSeen: null,
+      callsign: '主人',
+      affinity: 0,
+      rounds: 0,
+      topics: [],
+    };
+  }
+
+  function normalizeMemory(raw) {
+    var mem = blankMemory();
+    if (!raw || typeof raw !== 'object') return mem;
+    if (typeof raw.callsign === 'string' && raw.callsign.trim()) mem.callsign = raw.callsign.trim().slice(0, 12);
+    if (isFinite(raw.affinity)) mem.affinity = Math.max(0, Math.round(raw.affinity));
+    if (isFinite(raw.rounds)) mem.rounds = Math.max(0, Math.round(raw.rounds));
+    if (typeof raw.firstMet === 'string') mem.firstMet = raw.firstMet;
+    if (typeof raw.lastSeen === 'string') mem.lastSeen = raw.lastSeen;
+    if (Array.isArray(raw.topics)) {
+      mem.topics = raw.topics
+        .filter(function (t) { return t && typeof t.text === 'string' && t.text; })
+        .slice(-TOPIC_LIMIT);
+    }
+    return mem;
+  }
+
+  function readMemoryRaw() {
+    try {
+      if (window.petBridge && typeof window.petBridge.readMemory === 'function') {
+        return Promise.resolve(window.petBridge.readMemory()).then(function (text) {
+          if (!text) return readPrefs(MEMORY_KEY, null);
+          try { return JSON.parse(text); } catch (e) { return readPrefs(MEMORY_KEY, null); }
+        }).catch(function () { return readPrefs(MEMORY_KEY, null); });
+      }
+    } catch (e) { /* fall through */ }
+    return Promise.resolve(readPrefs(MEMORY_KEY, null));
+  }
+
+  function writeMemoryRaw(mem) {
+    var text = JSON.stringify(mem, null, 2);
+    writePrefs(MEMORY_KEY, mem);
+    try {
+      if (window.petBridge && typeof window.petBridge.writeMemory === 'function') {
+        var ret = window.petBridge.writeMemory(text);
+        if (ret && typeof ret.catch === 'function') ret.catch(function () {});
+      }
+    } catch (e) { /* 桥不可用就只留 localStorage */ }
+  }
+
   /* 情绪判定：给每条关键词打分，取最高分；都命中不了就 calm */
   function detectMood(text) {
     var s = String(text || '');
@@ -497,6 +562,14 @@
     head.appendChild(clearBtn);
     head.appendChild(closeBtn);
 
+    /* 记忆条：这一行是「她记得你」的唯一可见证据，点一下展开她记住的话题 */
+    var memorBar = node('div', 'dsh-maid-memor');
+    memorBar.title = '她对你的记忆（存在本机 dsh-maid-memory.json）';
+    var memorText = node('div', 'dsh-maid-memor-text', '');
+    var memorMore = node('div', 'dsh-maid-memor-more', '');
+    memorBar.appendChild(memorText);
+    memorBar.appendChild(memorMore);
+
     var list = node('div', 'dsh-maid-list');
 
     var foot = node('div', 'dsh-maid-foot');
@@ -567,6 +640,7 @@
     foot.appendChild(pickBox);
 
     root.appendChild(head);
+    root.appendChild(memorBar);
     root.appendChild(list);
     root.appendChild(foot);
     root.appendChild(pill);
@@ -651,8 +725,110 @@
       var before = levelOf(affinity);
       affinity += 1;
       writePrefs(AFFINITY_KEY, affinity);
+      mem.affinity = affinity;
+      mem.rounds = (mem.rounds || 0) + 1;
+      scheduleMemorySave();
+      paintMemory();
       var after = levelOf(affinity);
       if (after > before) flash('亲密度升到 Lv.' + after + ' 了～');
+    }
+
+    /* ---------------- 记忆 ---------------- */
+    var mem = blankMemory();
+    var memReady = false;
+    var memTimer = null;
+    var memMoreOpen = false;
+    var greeted = false;
+    var sessionStart = Date.now();
+
+    function scheduleMemorySave() {
+      mem.lastSeen = new Date().toISOString();
+      if (!mem.firstMet) mem.firstMet = mem.lastSeen;
+      if (memTimer) clearTimeout(memTimer);
+      memTimer = setTimeout(function () {
+        memTimer = null;
+        writeMemoryRaw(mem);
+      }, 700);
+    }
+
+    function timeAgo(iso) {
+      var t = Date.parse(iso);
+      if (!isFinite(t)) return '';
+      var diff = Date.now() - t;
+      if (diff < 60000) return '刚刚';
+      if (diff < 3600000) return Math.round(diff / 60000) + ' 分钟前';
+      if (diff < 86400000) return Math.round(diff / 3600000) + ' 小时前';
+      return Math.round(diff / 86400000) + ' 天前';
+    }
+
+    function paintMemory() {
+      var bits = ['Lv.' + levelOf(affinity)];
+      if (mem.rounds > 0) bits.push('聊过 ' + mem.rounds + ' 句');
+      if (mem.topics.length > 0) bits.push('记得 ' + mem.topics.length + ' 个话题');
+      var ago = timeAgo(mem.lastSeen);
+      memorText.textContent = bits.join(' · ') + (ago && ago !== '刚刚' ? ' · 上次 ' + ago : '');
+      if (memMoreOpen) {
+        memorMore.textContent = mem.topics.length
+          ? mem.topics.map(function (t) { return '· ' + t.text; }).join('\n')
+          : '还没记住什么，多聊几句就有了。';
+      } else {
+        memorMore.textContent = '';
+      }
+      memorBar.setAttribute('data-open', memMoreOpen ? '1' : '0');
+    }
+
+    /* 称呼：用户自己说的「叫我 X / 以后叫我 X」，认到就改口 */
+    function detectCallsign(text) {
+      var m = /(?:以后)?(?:叫我|喊我|称呼我)([^\s，,。.!！?？]{1,8})/.exec(String(text || ''));
+      if (!m) return;
+      var name = m[1].replace(/[的了呢吧啊哦]/g, '');
+      if (!name) return;
+      if (name !== mem.callsign) {
+        mem.callsign = name;
+        scheduleMemorySave();
+        flash('记住啦，以后叫你「' + name + '」');
+      }
+    }
+
+    /* 话题：取用户这句话里最像「在聊什么」的一段，去掉寒暄后留 24 字 */
+    var TOPIC_SKIP_PREFIX = ['看看我屏幕', '这是我屏幕', '屏幕变了', '看一眼我屏幕', '（'];
+    function isQuickWord(s) {
+      for (var i = 0; i < QUICK.length; i += 1) {
+        if (QUICK[i].text === s) return true;
+      }
+      return false;
+    }
+
+    function detectTopic(text) {
+      var s = String(text || '').replace(/\s+/g, ' ').trim();
+      if (s.length < 5) return;
+      if (isQuickWord(s)) return;
+      for (var p = 0; p < TOPIC_SKIP_PREFIX.length; p += 1) {
+        if (s.indexOf(TOPIC_SKIP_PREFIX[p]) === 0) return;
+      }
+      if (/^(在吗|你好|嗨|hi|hello|嗯+|哦+|好+|早|晚安|谢谢)[~!！。.，, ]*$/i.test(s)) return;
+      if (s.charAt(0) === '/') return;
+      var topic = s.slice(0, 24);
+      for (var i = 0; i < mem.topics.length; i++) {
+        if (mem.topics[i].text === topic) return;
+      }
+      mem.topics.push({ text: topic, at: new Date().toISOString() });
+      while (mem.topics.length > TOPIC_LIMIT) mem.topics.shift();
+      scheduleMemorySave();
+    }
+
+    /* 本次会话第一句话里悄悄带上记忆，让她真的「想起你」 */
+    function memoryContext() {
+      if (greeted) return '';
+      var bits = [];
+      if (mem.topics.length > 0) {
+        bits.push('之前聊过：' + mem.topics.slice(-3).map(function (t) { return t.text; }).join('；'));
+      }
+      if (mem.callsign) bits.push('你平时叫我「' + mem.callsign + '」');
+      if (mem.affinity > 0) bits.push('我们已经聊了 ' + mem.rounds + ' 句');
+      if (bits.length === 0) return '';
+      greeted = true;
+      return '（' + bits.join('；') + '。）\n';
     }
 
     /* ---------------- 主题 ---------------- */
@@ -1304,11 +1480,13 @@
       input.value = '';
       autosize();
       setAttachment(null);
+      detectCallsign(text);
+      detectTopic(text);
       render();
       scrollToBottom();
       setBusy(true);
 
-      var body = { text: text };
+      var body = { text: memoryContext() + text };
       if (att) body.attachment = { mediaType: att.mediaType, data: att.data };
       controller = typeof AbortController === 'function' ? new AbortController() : null;
       var mySignal = controller ? controller.signal : AbortSignal.timeout(SEND_TIMEOUT_MS);
@@ -1471,6 +1649,7 @@
       }
       hearState = 'idle';
       pickOpen = false;
+      if (memTimer) { clearTimeout(memTimer); memTimer = null; writeMemoryRaw(mem); }
       try { if (controller) controller.abort(); } catch (e) { /* ignore */ }
       try { document.removeEventListener('keydown', onKeyDown, true); } catch (e) { /* ignore */ }
       try { window.removeEventListener('resize', onResize); } catch (e) { /* ignore */ }
@@ -1486,6 +1665,22 @@
     autosize();
     applyTheme();
     updateMood();
+    paintMemory();
+    memorBar.addEventListener('click', function () {
+      memMoreOpen = !memMoreOpen;
+      paintMemory();
+    });
+    void readMemoryRaw().then(function (raw) {
+      if (closed) return;
+      mem = normalizeMemory(raw);
+      if (mem.topics.length > 0 || mem.rounds > 0) {
+        affinity = Math.max(affinity, mem.affinity || 0);
+        writePrefs(AFFINITY_KEY, affinity);
+      }
+      memReady = true;
+      paintMemory();
+      updateMood();
+    });
     void loadHistory();
     setTimeout(function () { if (!closed) input.focus(); }, 30);
 
@@ -1506,4 +1701,34 @@
 
   S.mountChatDialog = mountChatPanel;
   console.info('[dsh-maid-chat] 桌宠常驻对话窗已接管（PetShared.mountChatDialog 被覆盖）');
+
+  /* ---------------- 全局热键（maid-main.js 在主进程注册 Ctrl+Shift+L） ----------------
+   * 收到事件后**不自己造窗口**，而是调用宠物自己的 showChatFromMenu()：
+   * 那条路径会顺手把 chatMount / chatOpen / setInteractive / 可点区域全部记账，
+   * 自己造窗会漏掉这些，窗口就会「看得见、点不动」。 */
+  function currentSprite() {
+    try {
+      if (typeof sprites !== 'undefined' && sprites && sprites.length) return sprites[0];
+    } catch (e) { /* 不是宠物宿主，忽略 */ }
+    return null;
+  }
+
+  window.addEventListener('dsh-maid-hotkey', function () {
+    var sprite = currentSprite();
+    if (sprite && typeof sprite.showChatFromMenu === 'function') {
+      try {
+        sprite.showChatFromMenu();
+        return;
+      } catch (e) {
+        console.warn('[dsh-maid-chat] 热键打开失败，改用兜底路径', e);
+      }
+    }
+    try {
+      var petId = (sprite && sprite.pet && sprite.pet.id) || 'main';
+      var base = typeof BASE === 'string' ? BASE : '';
+      S.mountChatDialog({ petId: petId, baseUrl: base + '/chat', surface: 'desktop' });
+    } catch (e) {
+      console.warn('[dsh-maid-chat] 热键兜底也失败了', e);
+    }
+  });
 })();

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.3.0
+
+### 新增
+- **全局热键 `Ctrl+Shift+L`**：鼠标在哪、焦点在哪都能开窗，不用先把鼠标挪到宠物身上。
+  主进程 `globalShortcut` 注册，转发 `toolbar:toggle` 给宠物窗，和"悬停按 L"进同一个抽屉；
+  再按一次收起。（新增 `maid-main.js`，`main.js` 末尾只多一行 `require`。）
+- **记忆外置**：亲密度、聊过的话题、她对你的称呼、首次/最近见面时间，存成
+  `%APPDATA%\dsh-pet\dsh-maid-memory.json`（`app.getPath('userData')`）。
+  - 开窗自动注入上下文：`（之前聊过：…；你平时叫我「小林」；我们已经聊了 12 句。`
+  - 副标题变成 `Lv.8 · 聊过 18 句 · 记得 2 个话题`，点它展开完整记忆。
+  - 说一句「以后叫我老王」就会改称呼并提示 `记住啦，以后叫你「老王」`。
+  - 不再依赖网页 localStorage：重启、重装、换窗口都还在。
+
+### 改进
+- `preload.js` 增加 `readMemory` / `writeMemory` 两个桥方法（其余保持原样）。
+- 安装/卸载脚本覆盖新的补丁点，且对 `main.js` / `preload.js` 都做 `.original` 备份。
+- 修掉脚本里 `$home` 变量名与 PowerShell 只读自动变量冲突（`Cannot overwrite variable home`）。
+
 ## 2.2.0
 
 ### 新增

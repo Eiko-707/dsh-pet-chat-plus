@@ -23,6 +23,9 @@ This patch swaps `PetShared.mountChatDialog` for a persistent panel and adds wha
 | Affinity | — | **Lv.1–10**, local, +1 per exchange |
 | Quick phrases | — | type **`/`** and pick one |
 | Export | — | copy the whole thread as **Markdown** |
+| Global hotkey | — | **`Ctrl+Shift+L`**, works from anywhere |
+| Sees your screen | — | **`👁` look**, **crop picker** (5 regions at native pixels), **watch mode** |
+| Memory | — | **callsign, topics, affinity in a JSON file** — survives restarts |
 | Testable | — | ships an **offline harness** |
 
 ## Install
@@ -31,20 +34,35 @@ This patch swaps `PetShared.mountChatDialog` for a persistent panel and adds wha
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Idempotent: backs up `index.html`, drops in `chat-panel.js`, appends one `<script>` tag, restarts the pet renderer.
+Idempotent: backs up `index.html` / `main.js` / `preload.js`, drops in `chat-panel.js` and `maid-main.js`,
+appends one `<script>` tag and one `require` line, patches two preload methods, restarts the pet renderer.
 Use `-DshHome "C:\path\to\dsh"` if your DSH_HOME is not `D:\dsh`.
 
 Uninstall with `.\uninstall.ps1`.
 
 ## Usage
 
-Hover the pet and press **`L`** (or right-click → 对话).
+**`Ctrl+Shift+L`** from anywhere, or hover the pet and press **`L`**, or right-click → 对话.
 
-`Enter` send · `Shift+Enter` newline · `Esc` close · hold `🎤`/`M` to talk · click a message to copy · `Ctrl+V` to paste an image · `/` for quick phrases · `🎨` theme · `💾` export · `🔊` read aloud · `🧹` clear (press twice).
+`Enter` send · `Shift+Enter` newline · `Esc` close · hold `🎤`/`M` to talk · click a message to copy · `Ctrl+V` to paste an image · `/` for quick phrases · `🎨` theme · `💾` export · `🔊` read aloud · `🧹` clear (press twice) · `👁` look at screen · `放大` crop picker · `盯屏` watch mode.
+
+## Memory
+
+Affinity, discussed topics, the callsign she uses for you, first-met and last-seen timestamps live in
+`<userData>/dsh-maid-memory.json` (e.g. `%APPDATA%\dsh-pet\dsh-maid-memory.json` on Windows).
+It is injected into the context when the panel opens, so she remembers you across restarts and reinstalls.
+Say "call me boss" and she will adopt it. Delete the file to start over.
 
 ## How it works
 
-One file, zero dependencies, no build step. dsh-pet routes every "open chat" entry point through `S.mountChatDialog(...)`, so overriding that single function takes over both the right-click menu and the `L` hotkey.
+Zero dependencies, no build step, two files:
+
+| File | Where | Role |
+|---|---|---|
+| `chat-panel.js` | renderer, one extra `<script>` in `index.html` | the whole window |
+| `maid-main.js` | main process, one extra `require` in `main.js` | global hotkey + memory file |
+
+dsh-pet routes every "open chat" entry point through `S.mountChatDialog(...)`, so overriding that single function takes over both the right-click menu and the `L` hotkey. The main-process patch only registers `globalShortcut` and two `ipcMain.handle` channels for the memory file.
 
 Backend is dsh-pet's own `GET/POST/DELETE <prefix>/chat` and `POST <prefix>/voice/hear` — **no extra API key**, it follows your current default model.
 

@@ -31,7 +31,7 @@ app.whenReady().then(async () => {
     finish(3, logs.join('\n') + '\n[load-error] ' + String((e && e.stack) || e));
     return;
   }
-  await new Promise((r) => setTimeout(r, 21500));
+  await new Promise((r) => setTimeout(r, 23000));
   let report = null;
   try {
     report = await win.webContents.executeJavaScript('JSON.stringify(window.__report)');

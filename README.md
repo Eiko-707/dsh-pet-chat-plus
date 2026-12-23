@@ -74,10 +74,11 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 ## 使用
 
-把鼠标移到宠物身上，按 **`L`**（或右键 → **对话**）打开。
+三种打开方式：**`Ctrl + Shift + L`**（全局，鼠标在哪都行）、悬停宠物按 **`L`**、右键 → **对话**。
 
 | 操作 | 作用 |
 |---|---|
+| `Ctrl + Shift + L` | 全局打开/收起对话窗，不用先找到宠物 |
 | `Enter` | 发送 |
 | `Shift + Enter` | 换行 |
 | `Esc` | 关闭窗口 |
@@ -101,11 +102,48 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 
 ---
 
+## 她会记得你
+
+亲密度、聊过的话题、你对她的称呼、第一次见面和最后一次说话的时间，全部落在
+`%APPDATA%\dsh-pet\dsh-maid-memory.json`（macOS / Linux 是对应的 userData 目录）。
+**不依赖网页 localStorage**，所以：
+
+- 换个窗口、重启 DSH、甚至重装插件，她都还记得你；
+- 文件是纯 JSON，可以随手备份、改、删（删掉就是「初次见面」）。
+
+开窗时她会先把记忆带进上下文，例如：
+
+> （之前聊过：党的二十届三中全会精神；你平时叫我「小林」；我们已经聊了 12 句。
+
+头部副标题也会变成 **`Lv.8 · 聊过 18 句 · 记得 2 个话题`**，点它展开完整记忆。
+
+想让她改口，直接在聊天里说「以后叫我老王」就行——她会回一句
+`记住啦，以后叫你「老王」`，并写进记忆文件。
+
+```jsonc
+{
+  "version": 1,
+  "firstMet": "2026-12-01T08:00:00.000Z",
+  "lastSeen": "2026-12-23T02:05:16.140Z",
+  "callsign": "老王",
+  "affinity": 36,
+  "rounds": 19,
+  "topics": [{ "text": "党的二十届三中全会精神", "at": "2026-12-20T08:00:00.000Z" }]
+}
+```
+
+---
+
 ## 它是怎么工作的
 
-只有**一个文件、零依赖、无构建**。
+**零依赖、无构建**，一共两个文件：
 
-dsh-pet 的桌面渲染端里，所有「打开对话」的入口最终都会走到同一个函数：
+| 文件 | 位置 | 干什么 |
+|---|---|---|
+| `chat-panel.js` | 渲染端，`index.html` 里多一行 `<script>` | 整个聊天窗 |
+| `maid-main.js` | 主进程，`main.js` 末尾多一行 `require` | 全局热键、记忆文件读写 |
+
+渲染端：dsh-pet 里所有「打开对话」的入口最终都会走到同一个函数：
 
 ```js
 // runtime/electron-helper/sprite/menu.js
@@ -119,6 +157,15 @@ PetShared.mountChatDialog = mountChatPanel;
 ```
 
 因此**一个覆盖同时接管了「右键菜单」和「L 键」两条打开路径**，也不需要改 dsh-pet 的任何逻辑。
+
+主进程侧只做两件渲染端做不到的事：
+
+- `globalShortcut.register('CommandOrControl+Shift+L', …)` —— 把 `toolbar:toggle` 发给宠物窗，
+  渲染端收到后立刻弹窗（所以热键和"悬停按 L"进的是同一个抽屉）；
+- 记忆文件 —— 走 `ipcMain.handle('dsh-maid:read-memory' / 'write-memory')`，
+  路径 `app.getPath('userData')/dsh-maid-memory.json`。
+
+`preload.js` 只补了两个方法（`readMemory` / `writeMemory`），其余桥接保持 dsh-pet 原样。
 
 聊天后端完全沿用 dsh-pet 自己的接口：
 
@@ -158,7 +205,7 @@ Copy-Item .\chat-panel.js .\harness\
 `harness/` 里用假的 `getUserMedia` / `AudioContext` / `fetch` / `petBridge.captureScreen`，
 把整个交互跑一遍并输出断言 JSON：
 加载历史、发消息、按住说话→识别落字、换主题、导出、`/` 快捷词、失败后重试、
-看一眼屏幕、放大中间一块、盯屏自动开口、关闭清理。
+看一眼屏幕、放大取景、盯屏自动开口、全局热键 `__DMC.toggle()`、记忆读写与称呼、关闭清理。
 
 当前结果（节选）：
 
@@ -166,16 +213,20 @@ Copy-Item .\chat-panel.js .\harness\
 { "hearWorked": true, "themeAfter1": "night", "themeAfter2": "sakura",
   "slashCount": 9, "quickSent": true, "rowsGrew": true,
   "lookSent": true, "zoomSent": true, "watchSpoke": true,
-  "watchHint": "盯屏中 · 已提醒 1 次", "rootGone": true }
+  "watchHint": "盯屏中 · 已提醒 1 次", "pickCount": 5,
+  "memorText": "Lv.8 · 聊过 18 句 · 记得 2 个话题",
+  "callsignWritten": "老王", "hotkeyOpened": 1, "rootGone": true }
 ```
 
 ---
 
 ## 已知限制
 
-- 桌面窗只能通过 `L` / 右键菜单打开，**没有全局热键**（那需要改 dsh-pet 的 `main.js`，会多一个补丁点，暂不做）。
+- 全局热键固定为 `Ctrl+Shift+L`，**没做自定义设置项**（要改直接改 `maid-main.js` 里的 `HOTKEY`）。
+- 热键是**全局独占**：若与别的软件冲突，`globalShortcut.register` 会返回 false，日志里会打出
+  `[dsh-maid-chat] 全局热键注册失败`，此时悬停按 `L` 依旧可用。
 - 语音只做「输入」；朗读走 `🔊` + dsh-pet 的语音合成，两者是不同通道。
-- 主题、亲密度、历史都存在本地，换机器不跟随。
+- 主题、亲密度、记忆文件都存在本地，换机器不跟随（记忆文件可以直接拷走）。
 - 情绪判定是本地关键词，不额外调模型——所以它会偶尔判错，但**零延迟零费用**。
 - **看屏幕不等于会动手**：她只能「看到」画面并把内容讲给你听，没有点鼠标/敲键盘/跑命令的权限。
   要她真的「办事」（改文件、点按钮），得接入 DSH 的 Agent / 工具通道，那是另一件事。
@@ -184,10 +235,10 @@ Copy-Item .\chat-panel.js .\harness\
 
 ## Roadmap
 
-- [ ] 全局热键 `Ctrl+Shift+L`
 - [ ] 框选一块再让她看（现在只能取屏幕正中间）
 - [ ] 接 DSH Agent，让她真的能动手（不止看图）
 - [ ] 多宠物切换
+- [ ] 记忆文件加加密/多宠物分文件
 - [ ] 导出成 `.md` 文件而不是只进剪贴板
 - [ ] 英 / 日文本地化
 - [ ] 把补丁做成 dsh-pet 的正式扩展点，而不是覆盖函数（需要上游配合）

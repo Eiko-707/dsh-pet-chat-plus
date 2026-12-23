@@ -1,6 +1,7 @@
 <#
   dsh-pet-chat-plus 安装器（幂等，可重复跑）
-  做三件事：备份 index.html → 放入 chat-panel.js → 在 index.html 里挂上 <script>
+  渲染端：备份 index.html → 放入 chat-panel.js → 在 index.html 里挂上 <script>
+  主进程：放入 maid-main.js → 在 main.js 末尾接一行 require → preload.js 补三个桥方法
   最后重启桌宠渲染进程，让它立刻生效（不重启 DSH 本体）。
 #>
 [CmdletBinding()]
@@ -13,11 +14,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $source = Join-Path $here 'chat-panel.js'
+$mainPatch = Join-Path $here 'maid-main.js'
 
 function Find-HelperDir {
-  param([string]$home, [string]$profile)
+  param([string]$homeDir, [string]$profile)
   $roots = @()
-  if ($home) { $roots += $home }
+  if ($homeDir) { $roots += $homeDir }
   if ($env:DSH_HOME) { $roots += $env:DSH_HOME }
   $roots += @('D:\dsh', (Join-Path $env:USERPROFILE '.dsh'))
   foreach ($root in $roots) {
@@ -29,7 +31,8 @@ function Find-HelperDir {
 }
 
 if (-not (Test-Path $source)) { throw "找不到 chat-panel.js：$source" }
-$dir = Find-HelperDir -home $DshHome -profile $Profile
+if (-not (Test-Path $mainPatch)) { throw "找不到 maid-main.js：$mainPatch" }
+$dir = Find-HelperDir -homeDir $DshHome -profile $Profile
 if (-not $dir) {
   throw "没找到 dsh-pet 的 electron-helper 目录。请先用 -DshHome 指定 DSH_HOME，或确认已装 dsh-pet。"
 }
@@ -51,8 +54,57 @@ if (-not (Test-Path $backup)) {
   Write-Host "备份已存在，保留不动（index.html.original）"
 }
 
+$mainPath = Join-Path $dir 'main.js'
+$preloadPath = Join-Path $dir 'preload.js'
+foreach ($f in @($mainPath, $preloadPath)) {
+  $bak = Join-Path $dir ((Split-Path -Leaf $f) + '.original')
+  if ((Test-Path $f) -and -not (Test-Path $bak)) {
+    Copy-Item $f $bak -Force
+    Write-Host "已备份 $([System.IO.Path]::GetFileName($f)) → $([System.IO.Path]::GetFileName($bak))"
+  }
+}
+
 Copy-Item $source (Join-Path $dir 'chat-panel.js') -Force
 Write-Host "已放入 chat-panel.js"
+Copy-Item $mainPatch (Join-Path $dir 'maid-main.js') -Force
+Write-Host "已放入 maid-main.js（主进程补丁）"
+
+# --- 主进程：末尾接一行 require（幂等，靠标记行判断） ---
+$mainText = [System.IO.File]::ReadAllText($mainPath)
+$mainTag = 'require(''./maid-main.js'');'
+if ($mainText -match [regex]::Escape($mainTag)) {
+  Write-Host "main.js 已挂过补丁，跳过"
+} else {
+  $block = "`r`n/* dsh-pet-chat-plus: 全局热键 + 记忆文件（补丁入口，删掉本行即卸载） */`r`ntry { $mainTag } catch (e) { console.error('[dsh-maid-chat] main patch failed', e); }`r`n"
+  [System.IO.File]::WriteAllText($mainPath, $mainText.TrimEnd() + "`r`n" + $block, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host "已在 main.js 末尾接入 maid-main.js"
+}
+
+# --- preload：补记忆读写两个桥方法（幂等，靠标记判断） ---
+$preText = [System.IO.File]::ReadAllText($preloadPath)
+$preTag = 'dsh-maid:read-memory'
+if ($preText -match [regex]::Escape($preTag)) {
+  Write-Host "preload.js 已有记忆桥，跳过"
+} else {
+  $anchor = '  // 截一帧桌面（宠物所在那块屏）：一次性读取，不建流、不留存。'
+  if ($preText -notmatch [regex]::Escape($anchor)) {
+    Write-Warning "preload.js 结构与预期不同，跳过记忆桥（其余功能不受影响）"
+  } else {
+    $bridge = @'
+  // 记忆文件读写：主进程把 JSON 落在 userData\dsh-maid-memory.json，渲染端只管字节。
+  readMemory() {
+    return ipcRenderer.invoke('dsh-maid:read-memory');
+  },
+  writeMemory(text) {
+    return ipcRenderer.invoke('dsh-maid:write-memory', text);
+  },
+'@
+    $bridge = $bridge -replace "`r?`n", "`r`n"
+    $preText = $preText.Replace($anchor, $bridge + "`r`n" + $anchor)
+    [System.IO.File]::WriteAllText($preloadPath, $preText, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "已在 preload.js 加入 readMemory / writeMemory"
+  }
+}
 
 $tag = '<script src="./chat-panel.js"></script>'
 if ($html -match [regex]::Escape($tag)) {
@@ -82,4 +134,5 @@ if (-not $NoRestart) {
 }
 
 Write-Host ""
-Write-Host "完成。把鼠标移到宠物上按 L（或右键 → 对话）即可打开新聊天窗。"
+Write-Host ""
+Write-Host "完成。三种打开方式：Ctrl+Shift+L（全局）/ 悬停按 L / 右键 → 对话。"

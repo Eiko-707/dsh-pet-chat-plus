@@ -26,12 +26,38 @@
 <script src="./chat-panel.js"></script>
 <script>
   window.__report = { stage: 'init', steps: [] };
+  window.__bodies = [];
 
   window.petBridge = {
     setInputRegions: function () { window.__regions = (window.__regions || 0) + 1; },
     setInputBusy: function () {},
     setInteractive: function () {},
   };
+
+  /* 假记忆文件：模拟“上次聊过、她记得你” */
+  window.petBridge.readMemory = function () {
+    return Promise.resolve(JSON.stringify({
+      version: 1,
+      firstMet: '2026-12-01T08:00:00.000Z',
+      lastSeen: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      callsign: '小林',
+      affinity: 7,
+      rounds: 12,
+      topics: [{ text: '党的二十届三中全会精神', at: '2026-12-20T08:00:00.000Z' }],
+    }));
+  };
+  window.petBridge.writeMemory = function (text) {
+    window.__written = text;
+    return Promise.resolve(true);
+  };
+
+  /* 假的宠物实例：给全局热键留一个可调用的入口 */
+  var sprites = [
+    {
+      pet: { id: 'main' },
+      showChatFromMenu: function () { window.__hotkeyOpened = (window.__hotkeyOpened || 0) + 1; },
+    },
+  ];
 
   /* 假抓屏：每次换一种颜色，用来触发“画面变了” */
   (function fakeScreen() {
@@ -103,6 +129,9 @@
     var u = String(url);
     var method = (init && init.method) || 'GET';
     window.__report.steps.push('fetch ' + method);
+    if (method === 'POST' && init && init.body) {
+      try { window.__bodies.push(JSON.parse(init.body)); } catch (e) { /* ignore */ }
+    }
     if (u.indexOf('/voice/hear') >= 0) {
       return { json: async function () { return { ok: true, text: '把窗户关一下' }; } };
     }
@@ -346,6 +375,43 @@
     });
   }, 20000);
 
+  /* 10) 记忆：条上显示、首句带上、改口、落盘 */
+  setTimeout(function () {
+    step('memory', function () {
+      window.__report.memorText = (q('.dsh-maid-memor-text') || {}).textContent;
+      var firstBody = window.__bodies[0] || {};
+      window.__report.firstBodyHasMemory = String(firstBody.text || '').indexOf('之前聊过') >= 0;
+      window.__report.firstBodyText = String(firstBody.text || '').slice(0, 40);
+      /* 点一下展开话题 */
+      var bar = q('.dsh-maid-memor');
+      if (bar) bar.click();
+      window.__report.memorOpen = bar ? bar.getAttribute('data-open') : null;
+      window.__report.memorMore = (q('.dsh-maid-memor-more') || {}).textContent;
+    });
+  }, 20300);
+  setTimeout(function () {
+    step('memory-callsign', function () {
+      var inp = q('.dsh-maid-input');
+      inp.value = '以后叫我老王吧';
+      inp.dispatchEvent(new Event('input'));
+      var sendBtn = q('.dsh-maid-send');
+      if (sendBtn) sendBtn.click();
+    });
+  }, 20600);
+  setTimeout(function () {
+    step('memory-callsign-done', function () {
+      window.__report.callsignFlash = (q('.dsh-maid-err') || {}).textContent;
+      window.__report.callsignWritten = window.__written ? JSON.parse(window.__written).callsign : null;
+    });
+  }, 21000);
+  setTimeout(function () {
+    step('memory-hotkey', function () {
+      window.dispatchEvent(new Event('dsh-maid-hotkey'));
+      window.__report.hotkeyOpened = window.__hotkeyOpened || 0;
+      window.__report.writtenParsed = window.__written ? JSON.parse(window.__written) : null;
+    });
+  }, 21600);
+
   /* 9) 关闭 */
   setTimeout(function () {
     step('close', function () {
@@ -357,7 +423,7 @@
       window.__report.closedCallback = !!window.__closed;
       window.__report.rootGone = !root();
     });
-  }, 20600);
+  }, 22300);
 </script>
 </body>
 </html>
