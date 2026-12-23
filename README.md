@@ -11,7 +11,15 @@
 原版宠物按 L 弹出的输入框，发完一句话窗口就关了，回复只在气泡里停留十几秒，聊两轮就找不到上文。
 这个补丁把那一个输入框换成一个**常驻的对话窗**——换掉头像、名字可改、有主题、有记忆，还能让她看你的屏幕——并且加了一批原版没有的东西。
 
-![浅蓝主题](docs/screenshot-light.png)
+> 建立在 **[dsh-pet](https://github.com/PC2005-cloud/dsh-pet)**（作者 [PC2005-cloud](https://github.com/PC2005-cloud)，MIT）之上：
+> 那只蓝毛小女仆、她的立绘与走路素材、`/chat` `/voice/hear` `/position` 接口，全部来自她的原作者。
+> 本补丁只重写了「对话窗」这一层。素材版权与逐项致谢见 [CREDITS.md](CREDITS.md)。
+>
+> **下载**：[Releases](https://github.com/Eiko-707/dsh-pet-chat-plus/releases) — 最新 `v2.7.2` 打包（zip，解压后跑 `install.ps1`）
+
+![界面一览：浅蓝 / 快捷词 / 位置九宫格 / 提示条 / 夜色 / 樱粉](docs/screenshot-demo.gif)
+
+<sub>上面是真实截图轮播（15 秒，6 帧）：浅蓝主题 → `/` 快捷词 → 位置九宫格 → 提示条 → 夜色 → 樱粉。</sub>
 
 ---
 
